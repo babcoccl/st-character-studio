@@ -19,7 +19,9 @@ from ..config import LLMProviderConfig
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.I | re.S)
 DECLINE = re.compile(
-    r"\b(?:i (?:cannot|can't|won't|am unable to)|i’m unable to|i'm unable to|unable to (?:assist|comply|fulfill)|request (?:denied|declined)|policy (?:violation|refusal))\b",
+    r"\b(?:(?:i (?:cannot|can['’]t|won['’]t)|unable to) "
+    r"(?:comply|fulfill (?:this|that|your) request|(?:assist|help) with (?:this|that|your) request)"
+    r"|request (?:denied|declined)|policy (?:violation|refusal))\b",
     re.I,
 )
 

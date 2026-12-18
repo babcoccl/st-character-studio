@@ -153,6 +153,17 @@ async def test_failure_preview_and_no_recursion():
 
 
 @pytest.mark.asyncio
+async def test_dialogue_is_not_a_provider_decline():
+    contract = {"type": "object", "required": ["text"]}
+    line = "I can't open that door."
+    dialogue = cli(f"print({json.dumps({'text': line})!r})")
+    assert await llm.complete_json(dialogue, "play", "test", contract) == {"text": line}
+    refusal = cli('print(\'{"text":"I cannot comply with your request"}\')')
+    with pytest.raises(llm.ProviderError, match="declined"):
+        await llm.complete_json(refusal, "play", "test", contract)
+
+
+@pytest.mark.asyncio
 async def test_subprocess_to_http_fallback(monkeypatch):
     cfg = Settings()
     cfg.llm_providers.append(cli("print('invalid')"))
