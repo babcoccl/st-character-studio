@@ -111,6 +111,10 @@ async def test_timeout_kills_and_removes_file(monkeypatch):
         ("print('{}')", "schema"),
         ("print('')", "Empty"),
         ("import time; time.sleep(5)", "timed out"),
+        (
+            "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c','import time; time.sleep(5)']); time.sleep(5)",
+            "timed out",
+        ),
     ],
 )
 @pytest.mark.asyncio
@@ -126,6 +130,7 @@ async def test_cli_fallback(program, reason):
         return await llm.complete_json(provider, "s", "u", CONTRACT)
 
     data, meta = await llm.routed(cfg, "runner", execute)
+    assert meta["latency_ms"] < 3000
     assert attempts == ["runner", "local_gemma4"] and data["ok"]
     assert meta["fallback_from"] == "runner" and meta["provider_used"] == "local_gemma4"
     assert reason in meta["fallback_reason"] and meta["latency_ms"] > 0

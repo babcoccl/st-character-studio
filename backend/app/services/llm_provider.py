@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import tempfile
 import time
 from pathlib import Path
@@ -70,6 +71,44 @@ def preview(provider, text):
     return text.strip()[:300]
 
 
+async def stop_cli(proc):
+    # Helpers may hold the output pipes open after the launcher exits.
+    if os.name == "nt" and proc.returncode is None:
+        try:
+            killer = await asyncio.create_subprocess_exec(
+                str(Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"),
+                "/PID",
+                str(proc.pid),
+                "/T",
+                "/F",
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                shell=False,
+            )
+            try:
+                await asyncio.wait_for(killer.wait(), 1)
+            except TimeoutError:
+                killer.kill()
+        except OSError:
+            pass
+    elif os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    if proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        await asyncio.wait_for(proc.wait(), 0.5)
+    except TimeoutError:
+        # A detached child may still have inherited a pipe.
+        pass
+
+
 async def run_cli(provider: LLMProviderConfig, prompt: str) -> str:
     temp = None
     payload = prompt.encode("utf-8")
@@ -95,6 +134,7 @@ async def run_cli(provider: LLMProviderConfig, prompt: str) -> str:
             executable,
             *args,
             cwd=provider.working_dir or None,
+            start_new_session=os.name == "posix",
             env=env,
             stdin=asyncio.subprocess.PIPE
             if provider.input_mode == "stdin"
@@ -111,12 +151,7 @@ async def run_cli(provider: LLMProviderConfig, prompt: str) -> str:
                 timeout=provider.timeout_sec,
             )
         except (TimeoutError, asyncio.CancelledError) as exc:
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-            await proc.wait()
+            await stop_cli(proc)
             if isinstance(exc, asyncio.CancelledError):
                 raise
             raise ProviderTimeoutError("CLI timed out") from exc
