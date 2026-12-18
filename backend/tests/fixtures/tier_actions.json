@@ -1,0 +1,23 @@
+{
+  "tier_1": [
+    "Ask about the object in their hands"
+  ],
+  "tier_2": [
+    "Offer a small detail from the past"
+  ],
+  "tier_3": [
+    "Reveal what the letter really says"
+  ],
+  "tier_4": [
+    "Lead the way to the hidden room"
+  ],
+  "tier_5": [
+    "Choose a side"
+  ],
+  "tier_6": [
+    "Recover the original"
+  ],
+  "tier_7": [
+    "Share the final clue"
+  ]
+}

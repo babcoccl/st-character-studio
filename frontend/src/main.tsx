@@ -1,0 +1,156 @@
+import { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Aperture,
+  BookUser,
+  Images,
+  ChartNoAxesColumn,
+  Settings2,
+  WandSparkles,
+  CheckCircle2,
+  TriangleAlert,
+} from "lucide-react";
+import "@fontsource-variable/inter";
+import "./style.css";
+import { api, Row, Person, Context } from "./ui";
+import Editor from "./Editor";
+import Dataset from "./Dataset";
+import Grader from "./Grader";
+import { Drafter, Settings } from "./Other";
+
+const pages = [Editor, Dataset, Grader, Drafter, Settings];
+const icons = [BookUser, Images, ChartNoAxesColumn, WandSparkles, Settings2];
+const labels = ["Roster", "Datasets", "Grader", "Drafter", "Settings"];
+function App() {
+  const [page, setPage] = useState(0),
+    [name, setName] = useState(""),
+    [dirty, setDirty] = useState(false);
+  const [people, setPeople] = useState<Person[]>([]),
+    [cfg, setCfg] = useState<Row>(),
+    [health, setHealth] = useState<Row>(),
+    [version, setVersion] = useState(0);
+  const [notice, setNotice] = useState<Row>();
+  async function refresh() {
+    const [rows, c, h] = await Promise.all([
+      api<Person[]>("characters"),
+      api("system/config"),
+      api("system/health"),
+    ]);
+    setPeople(rows);
+    setCfg(c);
+    setHealth(h);
+    setVersion(Date.now());
+    setName((old) =>
+      rows.some((x) => x.name === old)
+        ? old
+        : rows.find((x) => x.name === "Elena")?.name || rows[0]?.name || "",
+    );
+  }
+  useEffect(() => {
+    let timer = 0;
+    function show(detail: Row) {
+      setNotice(detail);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setNotice(undefined), 5500);
+    }
+    function toast(e: Event) {
+      show((e as CustomEvent).detail);
+    }
+    function error(e: PromiseRejectionEvent) {
+      show({ message: e.reason?.message || String(e.reason), error: true });
+    }
+    window.addEventListener("notice", toast);
+    window.addEventListener("unhandledrejection", error);
+    refresh();
+    const poll = setInterval(() => api("system/health").then(setHealth), 20000);
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener("notice", toast);
+      window.removeEventListener("unhandledrejection", error);
+    };
+  }, []);
+  useEffect(() => {
+    window.onbeforeunload = dirty
+      ? (e) => {
+          e.preventDefault();
+          e.returnValue = true;
+        }
+      : null;
+  }, [dirty]);
+  function leave() {
+    if (dirty && !confirm("Discard unsaved changes?")) return false;
+    setDirty(false);
+    return true;
+  }
+  function go(i: number) {
+    if (page !== i && leave()) setPage(i);
+  }
+  function select(n: string) {
+    if (name !== n && leave()) setName(n);
+  }
+  const View = pages[page];
+  const ctx: Context | undefined =
+    cfg && health
+      ? {
+          people,
+          person: people.find((p) => p.name === name),
+          name,
+          select,
+          refresh,
+          cfg,
+          health,
+          version,
+          go,
+          dirty: setDirty,
+        }
+      : undefined;
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <Aperture />
+          Character Studio
+        </div>
+        <nav>
+          {labels.map((label, i) => {
+            const Icon = icons[i];
+            return (
+              <button
+                className={page === i ? "active" : ""}
+                key={label}
+                onClick={() => go(i)}
+              >
+                <Icon />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="status">
+          <i className={health?.comfy.online ? "online" : ""} />
+          {cfg?.mock
+            ? "Mock mode"
+            : health?.comfy.online
+              ? "ComfyUI online"
+              : "ComfyUI offline"}
+        </div>
+      </header>
+      {ctx ? (
+        <View key={page + ":" + (page === 3 ? "draft" : name)} ctx={ctx} />
+      ) : (
+        <p className="empty">Connecting to studio…</p>
+      )}
+      {notice && (
+        <div
+          role="status"
+          onClick={() => setNotice(undefined)}
+          className={"toast " + (notice.error ? "error" : "")}
+        >
+          {notice.error ? <TriangleAlert /> : <CheckCircle2 />}
+          {notice.message}
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

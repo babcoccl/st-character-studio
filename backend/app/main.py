@@ -1,0 +1,335 @@
+import asyncio
+import json
+import random
+from typing import Literal
+from uuid import uuid4
+
+import httpx
+from fastapi import FastAPI, HTTPException, Response, UploadFile, Body
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+
+from . import cards, comfy, datasets, draft, llm
+from .config import LOCK, ROOT, Workspace, Settings, atomic
+
+Stage = Literal["portrait", "stage1", "stage2"]
+
+
+def create_app(workspace=None):
+    ws = workspace or Workspace()
+    if ws.mock:
+        datasets.seed_mock(ws)
+    app = FastAPI(title="Character Studio")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+        allow_methods=["GET", "PUT", "POST", "DELETE"],
+        allow_headers=["Content-Type"],
+    )
+    jobs = {}
+    tasks = set()
+
+    @app.middleware("http")
+    async def local(request, call_next):
+        origin = request.headers.get("origin")
+        if origin and origin not in {
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            str(request.base_url).rstrip("/"),
+        }:
+            return Response(status_code=403)
+        return await call_next(request)
+
+    async def invalid(request, exc):
+        return JSONResponse(status_code=422, content={"detail": str(exc)[:500]})
+
+    for error in [OSError, ValueError, KeyError, IndexError, httpx.HTTPError]:
+        app.add_exception_handler(error, invalid)
+
+    def start(resource, total, work):
+        if any(
+            j["resource"] == resource and j["status"] in ("pending", "running")
+            for j in jobs.values()
+        ):
+            raise HTTPException(409, "Already running")
+        uid = uuid4().hex
+        job = jobs[uid] = dict(
+            job_id=uid,
+            resource=resource,
+            status="pending",
+            current=0,
+            total=total,
+            logs=[],
+        )
+
+        async def run():
+            job["status"] = "running"
+            try:
+                job["result"] = await work(job)
+                job["status"] = "completed"
+            except Exception as e:
+                job.update(status="failed", error=str(e)[:600] or type(e).__name__)
+
+        task = asyncio.create_task(run())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        return dict(job_id=uid)
+
+    @app.get("/api/jobs/{uid}")
+    def job(uid: str):
+        if uid not in jobs:
+            raise HTTPException(404, "Unknown job")
+        return jobs[uid]
+
+    @app.get("/api/system/config")
+    def config():
+        return ws.public()
+
+    @app.put("/api/system/config")
+    def configure(cfg: Settings):
+        return ws.update(cfg)
+
+    @app.get("/api/system/health")
+    async def health():
+        cfg = ws.cfg
+        status, *providers = await asyncio.gather(
+            comfy.status(cfg, ws.mock),
+            *[llm.reachable(p, ws.mock) for p in cfg.profiles],
+        )
+        paths = {
+            k: getattr(cfg, k).exists()
+            for k in Settings.model_fields
+            if k.endswith(("_dir", "_path"))
+        }
+        return dict(mock=ws.mock, comfy=status, providers=providers, paths=paths)
+
+    @app.get("/api/characters")
+    async def roster():
+        cfg = ws.cfg
+        available = (await comfy.status(cfg, ws.mock))["loras"]
+        scores = {r["character"]: r["overall"] for r in reversed(llm.runs(ws))}
+        result = []
+        roster_cards = list(cards.roster(cfg))
+        known = {key: cards.traits(card) for key, card in roster_cards}
+        for key, card in roster_cards:
+            name = cards.slug(key)
+            names = [n.replace("\\", "/").split("/")[-1] for n in available]
+            version = (
+                2
+                if name + "_v2_zit.safetensors" in names
+                else 1
+                if name + "_zit.safetensors" in names
+                or cards.visual(card).get("lora_name") in names
+                else 0
+            )
+            result.append(
+                dict(
+                    name=key,
+                    avatar=f"/api/characters/{key}/avatar"
+                    if cards.avatar(cfg, card).is_file()
+                    else None,
+                    tags=card["data"]["tags"],
+                    lora=version,
+                    score=scores.get(key),
+                    lint=len(cards.lint(cfg, card, known)),
+                )
+            )
+        return result
+
+    @app.post("/api/characters")
+    def create(name: str, duplicate: str = ""):
+        cfg = ws.cfg
+        card = cards.blank(name)
+        if duplicate:
+            source = cards.read(cfg, duplicate)
+            old = cards.avatar(cfg, source)
+            source["data"]["name"] = name
+            for k in ("full_name", "avatar_file", "lora_name", "trigger_word"):
+                cards.visual(source)[k] = cards.visual(card)[k]
+            card = source
+        saved = cards.save(cfg, name, card, True)
+        if duplicate and old.is_file() and not cards.avatar(cfg, card).exists():
+            cards.sync(cfg, name, old.read_bytes())
+        return saved
+
+    @app.post("/api/characters/sync-all")
+    def all_png():
+        errors = {}
+        for key, _ in cards.roster(ws.cfg):
+            try:
+                cards.sync(ws.cfg, key)
+            except (HTTPException, OSError, ValueError) as exc:
+                errors[key] = str(exc)
+        return errors
+
+    @app.get("/api/characters/{key}")
+    def character(key: str):
+        return cards.read(ws.cfg, key)
+
+    @app.put("/api/characters/{key}")
+    def put(key: str, card: cards.Card):
+        return cards.save(ws.cfg, key, card.model_dump(exclude_unset=True))
+
+    @app.post("/api/characters/{key}/sync-png")
+    def sync(key: str):
+        cards.sync(ws.cfg, key)
+
+    @app.get("/api/characters/{key}/avatar")
+    def avatar(key: str, thumb: bool = False):
+        return Response(
+            datasets.image_bytes(cards.avatar(ws.cfg, character(key)), thumb),
+            media_type="image/png",
+        )
+
+    @app.post("/api/characters/{key}/avatar")
+    async def upload(key: str, file: UploadFile | None = None):
+        raw = (
+            await file.read()
+            if file
+            else cards.child(
+                ws.data / "portraits", cards.safe(key) + ".png"
+            ).read_bytes()
+        )
+        cards.sync(ws.cfg, key, raw)
+
+    @app.get("/api/characters/{key}/lint")
+    def lint(key: str):
+        return cards.lint(ws.cfg, character(key))
+
+    @app.post("/api/lint")
+    def preview(card: cards.Card):
+        return cards.lint(ws.cfg, card.model_dump())
+
+    @app.get("/api/datasets/{key}")
+    def dataset(key: str):
+        with LOCK:
+            return {
+                s: datasets.items(datasets.folder(ws.cfg, key, s))
+                for s in datasets.STAGES
+            }
+
+    @app.get("/api/datasets/{key}/portrait")
+    def portrait(key: str):
+        path = cards.child(ws.data / "portraits", cards.safe(key) + ".png")
+        return Response(datasets.image_bytes(path), media_type="image/png")
+
+    @app.get("/api/datasets/{key}/{stage}/image/{filename}")
+    def image(key: str, stage: str, filename: str, thumb: bool = False):
+        path = datasets.picture(datasets.folder(ws.cfg, key, stage), filename)
+        return Response(datasets.image_bytes(path, thumb), media_type="image/png")
+
+    @app.put("/api/datasets/{key}/{stage}/caption/{filename}")
+    def caption(key: str, stage: str, filename: str, caption: str = Body(embed=True)):
+        with LOCK:
+            path = datasets.folder(ws.cfg, key, stage)
+            stem = cards.safe(filename).removesuffix(".png").removesuffix(".txt")
+            if not datasets.picture(path, stem + ".png").is_file():
+                raise HTTPException(404, "Frame missing")
+            atomic(cards.child(path, stem + ".txt"), caption)
+
+    @app.delete("/api/datasets/{key}/{stage}/item/{stem}")
+    def remove(key: str, stage: str, stem: str):
+        datasets.trash(datasets.folder(ws.cfg, key, stage), stem)
+
+    @app.post("/api/datasets/{key}/{stage}/undo")
+    def undo(key: str, stage: str):
+        return datasets.undo(datasets.folder(ws.cfg, key, stage))
+
+    @app.post("/api/datasets/{key}/generate/{stage}")
+    async def generate(key: str, stage: Stage, options: comfy.Render):
+        cfg = ws.cfg
+        count = (
+            1
+            if stage == "portrait" or options.frame_index is not None
+            else options.count
+        )
+        if options.stem and options.frame_index is None:
+            raise HTTPException(400, "Specify a frame index")
+        return start(
+            "render:" + cards.slug(key),
+            count,
+            lambda j: datasets.generate(ws, cfg, key, stage, options, j),
+        )
+
+    @app.post("/api/datasets/{key}/merge-v2")
+    def merge(key: str):
+        return datasets.merge(ws.cfg, key)
+
+    @app.post("/api/grader/run")
+    async def grade(scenario: llm.Scenario):
+        cfg = ws.cfg
+
+        async def run(job):
+            return [
+                await llm.grade(ws, cfg, key, scenario, job)
+                for key in scenario.characters
+            ]
+
+        return start("grader", scenario.turns * len(scenario.characters), run)
+
+    @app.get("/api/grader/runs")
+    def reports():
+        return llm.runs(ws)
+
+    @app.get("/api/grader/runs/{uid}")
+    def report(uid: str):
+        return json.loads(
+            cards.child(ws.data / "grader_runs", cards.safe(uid) + ".json").read_bytes()
+        )
+
+    @app.post("/api/drafter/step/{index}")
+    async def step(index: int, request: draft.Draft):
+        if index not in range(1, 5):
+            raise HTTPException(404, "Invalid pass")
+        return await draft.step(ws, ws.cfg, index, request)
+
+    @app.post("/api/drafter/portrait")
+    async def preview_avatar(card: cards.Card):
+        data = card.model_dump()
+        key = data["data"]["name"]
+        raw = await comfy.render(
+            ws.cfg,
+            ws.mock,
+            key,
+            "portrait",
+            cards.visual(data)["core_visual"] + ", editorial portrait",
+            random.randrange(2**48),
+            comfy.Render(),
+            None,
+        )
+        atomic(cards.child(ws.data / "drafts", cards.safe(key) + ".png"), raw)
+        return Response(raw, media_type="image/png")
+
+    @app.post("/api/drafter/commit")
+    def commit(card: cards.Card, portrait: bool = False):
+        cfg = ws.cfg
+        data = cards.canonical(card.model_dump(exclude_unset=True))
+        key = data["data"]["name"]
+        with LOCK:
+            dest = cards.avatar(cfg, data)
+            if dest.exists():
+                raise HTTPException(409, "Choose an unused avatar filename")
+            if portrait:
+                raw = cards.child(
+                    ws.data / "drafts", cards.safe(key) + ".png"
+                ).read_bytes()
+            else:
+                from io import BytesIO
+                from PIL import Image
+
+                buf = BytesIO()
+                Image.new("RGB", (768, 1152), "#222632").save(buf, "PNG")
+                raw = buf.getvalue()
+            png = cards.embed(raw, data)
+            cards.save(cfg, key, data, True)
+            try:
+                atomic(dest, png)
+            except Exception:
+                cards.child(cfg.cards_dir, key + ".json").unlink()
+                raise
+        return data
+
+    if (ROOT / "frontend/dist").is_dir():
+        app.mount("/", StaticFiles(directory=ROOT / "frontend/dist", html=True))
+    return app

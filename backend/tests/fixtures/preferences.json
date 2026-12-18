@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "feedback": [],
+  "rules": {
+    "global": [
+      {
+        "id": "r1",
+        "polarity": "prefer",
+        "category": "dialogue",
+        "directive": "Use sharp banter",
+        "weight": 4,
+        "evidence_count": 4,
+        "locked": true
+      }
+    ],
+    "genres": {
+      "contemporary": [
+        {
+          "id": "r2",
+          "polarity": "avoid",
+          "directive": "Avoid menus of choices",
+          "weight": 3
+        }
+      ]
+    },
+    "characters": {
+      "Elena": [
+        {
+          "id": "r3",
+          "polarity": "prefer",
+          "directive": "Notice pigments and texture",
+          "weight": 2
+        }
+      ]
+    }
+  }
+}
