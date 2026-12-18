@@ -128,9 +128,17 @@ test("edit, prune, grade and draft in the isolated studio", async ({
     "devin_cli_astra",
   );
   await expect(page.locator(".execution")).toContainText("Local Gemma");
+  await button("Profiles").click();
+  await button("Prose & openings").click();
+  await expect(page.getByLabel("Pass 4 provider")).toBeVisible();
+  const draft = page.getByLabel("Editable draft");
+  const validDraft = await draft.inputValue();
+  await draft.fill("{}");
+  await button("Deep refinement").click();
+  await expect(page.getByRole("status")).toContainText("data.name");
+  await expect(draft).toHaveValue("{}");
+  await draft.fill(validDraft);
   for (const action of [
-    "Profiles",
-    "Prose & openings",
     "Deep refinement",
     "Propose changes",
     "Re-run refinement",

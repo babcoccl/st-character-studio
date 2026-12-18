@@ -118,7 +118,15 @@ export function Drafter({ ctx }: { ctx: Context }) {
     [saved, done] = useState("");
   async function generate(index: number) {
     if (index === 4) {
-      refine(JSON.parse(json));
+      const draft = JSON.parse(json);
+      if (typeof draft?.data?.name !== "string" || !draft.data.name.trim()) {
+        notify(
+          "Restore data.name in the editable draft before refinement.",
+          true,
+        );
+        return;
+      }
+      refine(draft);
       return;
     }
     wait(true);
