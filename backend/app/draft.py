@@ -1,6 +1,7 @@
 import json
 from copy import deepcopy
 
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from . import cards, llm
@@ -252,6 +253,11 @@ def validate(index, result, existing):
         {2: Profiles, 3: Openings, 4: Refinement}[index].model_validate(
             result, strict=True
         )
+        if index == 2:
+            try:
+                cards.avatar_filename(result["visual_profile"]["avatar_file"])
+            except HTTPException as exc:
+                raise llm_provider.ProviderError(exc.detail) from exc
 
 
 async def step(ws, cfg, index, request):

@@ -112,6 +112,25 @@ def test_route_overrides_and_diff(studio):
     assert client.get(path).json() == original
 
 
+@pytest.mark.parametrize("filename", ["wrong.jpg", "../wrong.png"])
+def test_invalid_generated_avatar_retries_profiles(studio, monkeypatch, filename):
+    ws, client = studio
+    ws.mock = False
+    concept = draft.concepts([])["concepts"][0]
+
+    async def profiles(provider, system, user, schema):
+        result = draft.sample(2, concept)
+        if provider.provider_type == "cli_command":
+            result["visual_profile"]["avatar_file"] = filename
+        return result
+
+    monkeypatch.setattr(llm_provider, "complete_json", profiles)
+    result = client.post("/api/drafter/step/2", json={"concept": concept}).json()
+    assert result["fallback_from"] == "devin_cli_astra"
+    assert result["provider_used"] == "local_gemma4"
+    assert cards.visual(result["card"])["avatar_file"] == concept["name"] + ".png"
+
+
 def test_real_routing_with_stubbed_http(studio, monkeypatch):
     ws, client = studio
     ws.mock = False
