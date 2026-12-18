@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from threading import RLock
 from typing import Literal
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values, load_dotenv
 from pydantic import BaseModel, Field, model_validator
@@ -48,6 +49,13 @@ def atomic(path: Path, content: bytes | str | dict):
         temp.unlink(missing_ok=True)
 
 
+def public_url(value: str) -> str:
+    url = urlsplit(value)
+    if "@" not in url.netloc:
+        return value
+    return url._replace(netloc=url.netloc.rsplit("@", 1)[1]).geturl()
+
+
 class LLMProviderConfig(BaseModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
     name: str = Field(min_length=1)
@@ -65,13 +73,10 @@ class LLMProviderConfig(BaseModel):
     @model_validator(mode="after")
     def validate_provider(self):
         if self.provider_type == "openai_http":
-            from urllib.parse import urlsplit
-
             url = urlsplit(self.base_url)
             if (
                 url.scheme not in ("http", "https")
                 or not url.hostname
-                or url.username
                 or not self.model.strip()
             ):
                 raise ValueError("HTTP provider requires a base URL and model")
@@ -199,6 +204,7 @@ class Workspace:
         values = self.cfg.model_dump(mode="json")
         for profile in values["llm_providers"]:
             profile["api_key"] = ""
+            profile["base_url"] = public_url(profile["base_url"])
             profile["env_overrides"] = {name: "" for name in profile["env_overrides"]}
         return {**values, "mock": self.mock}
 
@@ -213,6 +219,8 @@ class Workspace:
                 old = previous.get(profile.id)
                 if not old or profile.provider_type != old.provider_type:
                     continue
+                if profile.base_url == public_url(old.base_url):
+                    profile.base_url = old.base_url
                 if profile.base_url == old.base_url and not profile.api_key:
                     profile.api_key = old.api_key
                 if profile.executable == old.executable:

@@ -142,6 +142,21 @@ def test_real_routing_with_stubbed_http(studio, monkeypatch):
     assert captured[-1][1]["taste_rules"] == []
 
 
+def test_legacy_authenticated_url_round_trips_privately(tmp_path):
+    url = "https://example:placeholder@localhost:8000/v1"
+    legacy = {"profiles": [{"name": "legacy", "url": url, "model": "test"}]}
+    (tmp_path / "studio.config.json").write_text(json.dumps(legacy))
+    ws = Workspace(tmp_path, False)
+    public = ws.public()
+    assert public["llm_providers"][0]["base_url"] == "https://localhost:8000/v1"
+    assert "placeholder" not in json.dumps(public)
+    ws.update(type(ws.cfg).model_validate(public))
+    assert Workspace(tmp_path, False).cfg.provider("profile_0").base_url == url
+    public["llm_providers"][0]["base_url"] = "https://other.local/v1"
+    ws.update(type(ws.cfg).model_validate(public))
+    assert ws.cfg.provider("profile_0").base_url == "https://other.local/v1"
+
+
 def test_provider_smoke_and_secrets(studio):
     ws, client = studio
     cfg = client.get("/api/system/config").json()
