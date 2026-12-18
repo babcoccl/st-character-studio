@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import time
 
 import pytest
@@ -28,6 +29,27 @@ def wait(client, response):
         assert result["status"] != "failed", result
         time.sleep(0.05)
     pytest.fail("Job timed out")
+
+
+def test_transient_windows_lock(tmp_path, monkeypatch):
+    path = tmp_path / "avatar.png"
+    path.write_bytes(b"original")
+    replace = os.replace
+    attempts = []
+
+    def locked_once(source, dest):
+        attempts.append(source)
+        assert path.read_bytes() == b"original"
+        if len(attempts) == 1:
+            error = PermissionError()
+            error.winerror = 5
+            raise error
+        replace(source, dest)
+
+    monkeypatch.setattr(os, "replace", locked_once)
+    atomic(path, b"updated")
+    assert path.read_bytes() == b"updated"
+    assert len(attempts) == 2 and not attempts[0].exists()
 
 
 def test_roundtrip(studio):
@@ -143,6 +165,7 @@ def test_graph(studio, stage, denoise):
 
 def test_playtest(studio, monkeypatch):
     ws, c = studio
+    ws.cfg.routing.grader_provider_id = "devin_cli_astra"
     calls = []
     original = llm.ask
 
@@ -159,6 +182,8 @@ def test_playtest(studio, monkeypatch):
     )
     run = c.get("/api/grader/runs/" + uid).json()
     assert len(run["turns"]) == 8 and len(calls) == 17
+    assert all(call[0][1] == "local_gemma4" for call in calls[:-1])
+    assert calls[-1][0][1] == "devin_cli_astra"
     for call in calls[1:-1:2]:
         assert not llm.LEAK.search(call[2][0]["content"])
     assert "Take decisive initiative" in calls[-2][2][0]["content"]
@@ -179,8 +204,16 @@ def test_draft(studio):
         assert response.is_success, response.text
         if i == 1:
             body["concept"] = response.json()["concepts"][0]
+        elif i < 4:
+            body["card"] = response.json()["card"]
         else:
-            body["card"] = response.json()
+            for change in response.json()["proposed_changes"]:
+                target = body["card"]
+                *path, last = change["path"].split(".")
+                for k in path:
+                    target = target[int(k)] if isinstance(target, list) else target[k]
+                assert target[last] == change["before"]
+                target[last] = change["after"]
     assert len(body["card"]["data"]["character_book"]["entries"]) == 6
     assert c.post("/api/drafter/portrait", json=body["card"]).is_success
     assert c.post("/api/drafter/commit?portrait=true", json=body["card"]).is_success
@@ -191,6 +224,8 @@ def test_draft(studio):
 def test_config(studio):
     ws, c = studio
     config = c.get("/api/system/config").json()
+    config["profiles"] = [dict(name="First", model="test", url="http://localhost:8000")]
+    del config["llm_providers"]
     config["profiles"].append(
         dict(name="Second", key="fake", model="test", url="http://localhost:8001")
     )
@@ -198,4 +233,9 @@ def test_config(studio):
     config["cards_dir"] = "elsewhere"
     r = c.put("/api/system/config", json=config)
     assert r.is_success and "fake" not in r.text
-    assert ws.cfg.grading == 1 and ws.cfg.cards_dir == ws.data / "cards"
+    assert (
+        ws.cfg.routing.grader_provider_id == "profile_1"
+        and ws.cfg.cards_dir == ws.data / "cards"
+    )
+    assert ws.cfg.provider("devin_cli_astra").provider_type == "cli_command"
+    assert ws.cfg.routing.drafter_pass_1_3_provider_id == "profile_0"

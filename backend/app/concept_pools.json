@@ -1,0 +1,53 @@
+{
+  "genre_setting": [
+    "Contemporary city loft",
+    "Coastal villa and marina",
+    "Luxury hotel penthouse",
+    "Arts district gallery",
+    "Noir lounge",
+    "Sci-fi frontier",
+    "Dark fantasy court"
+  ],
+  "age_bracket": [
+    "19–22",
+    "22–25",
+    "26–32",
+    "33–40",
+    "Any adult"
+  ],
+  "visual_palette": [
+    "Copper-mahogany wavy hair, amber-green eyes, slender build, gallery chic",
+    "Black hair, brown eyes, tall build, charcoal tailoring",
+    "Onyx coiled hair, hazel eyes, athletic build, coastal layers",
+    "Silver cropped hair, violet eyes, compact build, modern minimalist",
+    "Chestnut curly hair, blue eyes, strong build, vintage denim",
+    "Sandy straight hair, teal eyes, lanky build, utilitarian linen",
+    "Raven wavy hair, gray eyes, broad shoulders, structured jackets"
+  ],
+  "occupation_context": [
+    "Yacht VIP concierge",
+    "Pilates instructor",
+    "Boutique tattoo apprentice",
+    "Gallery curator",
+    "Sommelier",
+    "Ambitious publicist",
+    "Motorsport engineer",
+    "Private estate guest"
+  ],
+  "core_motivation": [
+    "Transactional quid pro quo",
+    "A hunger for praise",
+    "Thrill-seeking double life",
+    "Competitive rivalry",
+    "Slow-burn reconnection",
+    "An unfiltered bucket list",
+    "Recovering a family secret"
+  ],
+  "personality_contrast": [
+    "Sunny manners + reckless bold streak",
+    "Executive poise + secretly eager to be led",
+    "Sarcastic wit + candid vulnerability",
+    "Spoiled tease + fiercely loyal once won over",
+    "Shy reserve + unflinching ambition"
+  ]
+}

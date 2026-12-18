@@ -83,7 +83,10 @@ function App() {
     return true;
   }
   function go(i: number) {
-    if (page !== i && leave()) setPage(i);
+    if (page !== i && leave()) {
+      setNotice(undefined);
+      setPage(i);
+    }
   }
   function select(n: string) {
     if (name !== n && leave()) setName(n);
@@ -143,7 +146,6 @@ function App() {
       {notice && (
         <div
           role="status"
-          onClick={() => setNotice(undefined)}
           className={"toast " + (notice.error ? "error" : "")}
         >
           {notice.error ? <TriangleAlert /> : <CheckCircle2 />}

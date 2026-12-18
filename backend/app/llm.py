@@ -1,6 +1,7 @@
 import json
 import random
 import re
+import shutil
 import time
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 from . import cards
 from .cards import TIERS, child, safe
 from .config import atomic
+from .services import llm_provider
 
 WEIGHTS = dict(voice=0.25, pacing=0.25, initiative=0.20, craft=0.15, taste=0.15)
 LEAK = re.compile(r"\b(?:" + "|".join(TIERS) + r"|tier[ _]*\d+|\d+\s*points?)\b", re.I)
@@ -43,39 +45,44 @@ def schema(example):
 async def reachable(profile, mock):
     if mock:
         return True
+    if profile.provider_type == "cli_command":
+        return bool(shutil.which(profile.executable))
     try:
         async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
             r = await client.get(
-                profile.url.rstrip("/") + "/models",
-                headers={"Authorization": "Bearer " + profile.key},
+                profile.base_url.rstrip("/") + "/models",
+                headers={"Authorization": "Bearer " + profile.api_key}
+                if profile.api_key
+                else {},
             )
             return r.is_success
     except httpx.HTTPError:
         return False
 
 
-async def ask(profile, mock, messages, example, contract=None):
-    if mock:
-        return example
-    body = dict(model=profile.model, messages=messages, temperature=0.75)
-    if isinstance(example, dict):
-        body.update(
-            response_format=dict(
-                type="json_schema",
-                json_schema=dict(
-                    name="studio", strict=True, schema=contract or schema(example)
-                ),
-            )
+async def ask(route, mock, messages, example, contract=None):
+    cfg, provider_id = route
+
+    async def execute(provider):
+        if mock:
+            return example
+        if isinstance(example, str) and provider.provider_type == "openai_http":
+            return await llm_provider.http_completion(provider, messages)
+        user = (
+            messages[1]["content"]
+            if len(messages) == 2
+            else json.dumps(messages[1:], ensure_ascii=False)
         )
-    async with httpx.AsyncClient(timeout=300, trust_env=False) as client:
-        r = await client.post(
-            profile.url.rstrip("/") + "/chat/completions",
-            json=body,
-            headers={"Authorization": "Bearer " + profile.key},
+        response = await llm_provider.complete_json(
+            provider,
+            messages[0]["content"],
+            user,
+            contract or schema({"text": example}),
         )
-        r.raise_for_status()
-        result = r.json()["choices"][0]["message"]["content"]
-    return json.loads(result) if isinstance(example, dict) else result
+        return response["text"] if isinstance(example, str) else response
+
+    result, _ = await llm_provider.routed(cfg, provider_id, execute)
+    return result
 
 
 def preferences(path, key, tags):
@@ -165,7 +172,7 @@ async def grade(ws, cfg, key, scenario, job):
     greeting = resolve(greetings[scenario.greeting])
     history = [dict(role="assistant", content=greeting)]
     turns = []
-    profile = cfg.profiles[cfg.playtest]
+    profile = (cfg, cfg.routing.playtest_provider_id)
     for i in range(scenario.turns):
         role = (
             "Write only the next short user message in this story. Persona: "
@@ -240,7 +247,7 @@ async def grade(ws, cfg, key, scenario, job):
         "Taste: weight prefer hits and avoid violations by rule weight. Give specific card edits."
     )
     judge = await ask(
-        cfg.profiles[cfg.grading],
+        (cfg, cfg.routing.grader_provider_id),
         ws.mock,
         [
             dict(role="system", content=prompt),

@@ -25,12 +25,33 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   expect(
     await strength.evaluate(
       (element) =>
-        element.clientHeight <= Math.ceil(parseFloat(getComputedStyle(element).lineHeight)),
+        element.clientHeight <=
+        Math.ceil(parseFloat(getComputedStyle(element).lineHeight)),
     ),
   ).toBe(true);
   await page.getByLabel("Short reference").fill("Art conservator");
+  await button("Local Gemma-4 Refine").click();
+  await expect(page.getByLabel("Pass 4 provider")).toHaveValue("local_gemma4");
+  await page.getByLabel("Local direction note").fill("Keep the voice direct");
+  await button("Propose changes").click();
+  await button("Deselect all").click();
+  await page.getByLabel("First message", { exact: true }).check();
+  const original = await (
+    await page.request.get("/api/characters/Elena")
+  ).json();
+  await button("Apply selected changes").click();
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  expect(
+    await (await page.request.get("/api/characters/Elena")).json(),
+  ).toEqual(original);
   await button("Save & sync PNG").click();
   await expect(page.getByRole("status")).toContainText("synced");
+  const saved = await (await page.request.get("/api/characters/Elena")).json();
+  expect(saved.data.first_mes).toContain("Look closer");
+  expect(saved.data.description).toEqual(original.data.description);
+  expect(saved.data.extensions.visual_profile.short_ref).toEqual(
+    "Art conservator",
+  );
   await button("Datasets").click();
   await button("000.png").click();
   await page.keyboard.press("ArrowRight");
@@ -52,17 +73,68 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await expect(page.locator("tbody tr")).toHaveCount(3);
   await expect(page.getByText("Elena · Transcript")).toBeVisible();
   await button("Settings").click();
+  await button("Edit Devin CLI (Astra 6.3)").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Argument 4", { exact: true })).toHaveValue(
+    "{prompt_file}",
+  );
+  await expect(dialog.getByLabel("Input mode")).toHaveValue("prompt_file");
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await dialog.getByLabel("Timeout (seconds)").fill("160");
+  await button("Save provider").click();
+  await expect(dialog).toBeHidden();
+  await button("Test provider").last().click();
+  await expect(page.getByText(/Simulated ·/)).toBeVisible();
+  await button("Edit pools").click();
+  await dialog
+    .getByLabel("Pool", { exact: true })
+    .selectOption("core_motivation");
+  await dialog.getByLabel("Core motivation 1").fill("A lost heirloom");
+  await button("Save pools").click();
+  await expect(dialog).toBeHidden();
   await button("Save & test connections").click();
   await expect(page.getByRole("status")).toContainText("Settings saved");
   await button("Drafter").click();
+  await expect(page.getByLabel("Pass 1 provider")).toHaveValue(
+    "devin_cli_astra",
+  );
+  expect(
+    await page
+      .locator(".routing")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await button("Lock Age bracket").click();
+  const age = page.getByLabel("Age bracket", { exact: true });
+  const genre = page.getByLabel("Genre / setting", { exact: true });
+  const locked = await age.inputValue();
+  const setting = await genre.inputValue();
+  await button("Roll all unlocked").click();
+  await expect(genre).not.toHaveValue(setting);
+  await expect(age).toHaveValue(locked);
+  const newSetting = await genre.inputValue();
+  const palette = page.getByLabel("Visual palette", { exact: true });
+  const oldPalette = await palette.inputValue();
+  await button("Re-roll Visual palette").click();
+  await expect(palette).not.toHaveValue(oldPalette);
+  await expect(genre).toHaveValue(newSetting);
   await page
-    .getByPlaceholder(/Age range/)
+    .getByLabel("Optional twist / guardrail")
     .fill("A cartographer in her thirties");
+  await page.getByLabel("Pass 1 provider").selectOption("local_gemma4");
+  await button("Pitch three concepts").click();
+  await expect(page.getByLabel("Pass 2 provider")).toHaveValue(
+    "devin_cli_astra",
+  );
+  await expect(page.locator(".execution")).toContainText("Local Gemma");
   for (const action of [
-    "Pitch three concepts",
     "Profiles",
     "Prose & openings",
-    "World & repertoire",
+    "Deep refinement",
+    "Propose changes",
+    "Re-run refinement",
+    "Apply selected changes",
     "Lint card",
     "Save card & PNG",
     "Send to playtest grader",
