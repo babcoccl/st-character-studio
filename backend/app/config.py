@@ -1,8 +1,11 @@
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from threading import RLock
+from typing import Literal
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values, load_dotenv
 from pydantic import BaseModel, Field, model_validator
@@ -33,16 +36,81 @@ def atomic(path: Path, content: bytes | str | dict):
             temp.unlink(missing_ok=True)
             raise
     try:
-        os.replace(temp, path)
+        # Windows can briefly deny replacement while the avatar is being read.
+        for attempt in range(6):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                    raise
+                time.sleep(0.02 * 2**attempt)
     finally:
         temp.unlink(missing_ok=True)
 
 
-class Provider(BaseModel):
+def public_url(value: str) -> str:
+    url = urlsplit(value)
+    if "@" not in url.netloc:
+        return value
+    return url._replace(netloc=url.netloc.rsplit("@", 1)[1]).geturl()
+
+
+class LLMProviderConfig(BaseModel):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
     name: str = Field(min_length=1)
-    url: str = Field(pattern=r"^https?://[^/\s]+")
-    model: str = Field(min_length=1)
-    key: str = ""
+    provider_type: Literal["openai_http", "cli_command"] = "openai_http"
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    timeout_sec: float = Field(default=90, gt=0, le=3600)
+    executable: str = ""
+    args: list[str] = []
+    input_mode: Literal["prompt_file", "stdin", "arg"] = "prompt_file"
+    working_dir: str = ""
+    env_overrides: dict[str, str] = {}
+
+    @model_validator(mode="after")
+    def validate_provider(self):
+        if self.provider_type == "openai_http":
+            url = urlsplit(self.base_url)
+            if (
+                url.scheme not in ("http", "https")
+                or not url.hostname
+                or not self.model.strip()
+            ):
+                raise ValueError("HTTP provider requires a base URL and model")
+        else:
+            if not self.executable.strip() or self.executable.lower().endswith(
+                (".bat", ".cmd")
+            ):
+                raise ValueError("Choose a directly executable CLI program")
+            placeholder = {"arg": "{prompt}", "prompt_file": "{prompt_file}"}.get(
+                self.input_mode
+            )
+            if placeholder and sum(a.count(placeholder) for a in self.args) != 1:
+                raise ValueError("Include exactly one " + placeholder + " in arguments")
+        return self
+
+
+def creative_cli():
+    return LLMProviderConfig(
+        id="devin_cli_astra",
+        name="Devin CLI (Astra 6.3)",
+        provider_type="cli_command",
+        executable="devin",
+        timeout_sec=180,
+        args=["--model", "astra-6.3", "--prompt-file", "{prompt_file}"],
+    )
+
+
+class Routing(BaseModel):
+    drafter_pass_1_3_provider_id: str = "devin_cli_astra"
+    drafter_pass_4_provider_id: str = "local_gemma4"
+    playtest_provider_id: str = "local_gemma4"
+    grader_provider_id: str = "local_gemma4"
+    fallback_provider_id: str = "local_gemma4"
+    auto_fallback_on_error: bool = True
 
 
 class Settings(BaseModel):
@@ -56,23 +124,58 @@ class Settings(BaseModel):
     encoder: str = "qwen_3_4b.safetensors"
     vae: str = "ae.safetensors"
     detector: str = "bbox/face_yolov8m.pt"
-    profiles: list[Provider] = [
-        Provider(
+    llm_providers: list[LLMProviderConfig] = [
+        LLMProviderConfig(
+            id="local_gemma4",
             name="Local Gemma-4-26B",
-            url=DEFAULTS["LLM_BASE_URL"],
+            base_url=DEFAULTS["LLM_BASE_URL"],
             model=DEFAULTS["LLM_MODEL"],
-            key=DEFAULTS["LLM_API_KEY"],
-        )
+            api_key=DEFAULTS["LLM_API_KEY"],
+        ),
+        creative_cli(),
     ]
-    playtest: int = 0
-    grading: int = 0
-    drafting: int = 0
+    routing: Routing = Routing()
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_profiles(cls, values):
+        if "profiles" not in values or "llm_providers" in values:
+            return values
+        providers = [
+            dict(
+                id=f"profile_{i}",
+                name=p["name"],
+                base_url=p["url"],
+                model=p["model"],
+                api_key=p.get("key", ""),
+            )
+            for i, p in enumerate(values["profiles"])
+        ]
+        return {
+            **values,
+            "llm_providers": [*providers, creative_cli()],
+            "routing": dict(
+                drafter_pass_1_3_provider_id=f"profile_{values.get('drafting', 0)}",
+                drafter_pass_4_provider_id="profile_0",
+                playtest_provider_id=f"profile_{values.get('playtest', 0)}",
+                grader_provider_id=f"profile_{values.get('grading', 0)}",
+                fallback_provider_id="profile_0",
+            ),
+        }
+
+    def provider(self, provider_id):
+        for provider in self.llm_providers:
+            if provider.id == provider_id:
+                return provider
+        raise ValueError("Unknown provider: " + provider_id)
 
     @model_validator(mode="after")
-    def check_indices(self):
-        for index in (self.playtest, self.grading, self.drafting):
-            if not 0 <= index < len(self.profiles):
-                raise ValueError("Select a valid provider for each task")
+    def check_routing(self):
+        if len({p.id for p in self.llm_providers}) != len(self.llm_providers):
+            raise ValueError("Provider IDs must be unique")
+        for key, value in self.routing.model_dump().items():
+            if key.endswith("_provider_id"):
+                self.provider(value)
         return self
 
 
@@ -99,8 +202,10 @@ class Workspace:
 
     def public(self):
         values = self.cfg.model_dump(mode="json")
-        for profile in values["profiles"]:
-            profile["key"] = ""
+        for profile in values["llm_providers"]:
+            profile["api_key"] = ""
+            profile["base_url"] = public_url(profile["base_url"])
+            profile["env_overrides"] = {name: "" for name in profile["env_overrides"]}
         return {**values, "mock": self.mock}
 
     def update(self, cfg):
@@ -109,11 +214,21 @@ class Workspace:
                 for name in Settings.model_fields:
                     if isinstance(getattr(self.cfg, name), Path):
                         setattr(cfg, name, getattr(self.cfg, name))
-            for i, profile in enumerate(cfg.profiles):
-                if i < len(self.cfg.profiles):
-                    old = self.cfg.profiles[i]
-                    if profile.url == old.url and not profile.key:
-                        profile.key = old.key
+            previous = {p.id: p for p in self.cfg.llm_providers}
+            for profile in cfg.llm_providers:
+                old = previous.get(profile.id)
+                if not old or profile.provider_type != old.provider_type:
+                    continue
+                if profile.base_url == public_url(old.base_url):
+                    profile.base_url = old.base_url
+                if profile.base_url == old.base_url and not profile.api_key:
+                    profile.api_key = old.api_key
+                if profile.executable == old.executable:
+                    for name, value in profile.env_overrides.items():
+                        if not value:
+                            profile.env_overrides[name] = old.env_overrides.get(
+                                name, ""
+                            )
             atomic(self.file, cfg.model_dump(mode="json"))
             self.cfg = cfg
             return self.public()

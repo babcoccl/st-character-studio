@@ -50,7 +50,16 @@ export default function Grader({ ctx }: { ctx: Context }) {
         <div className="between">
           <h1>Playtest grader</h1>
           <span className="muted">
-            {ctx.cfg.profiles[ctx.cfg.grading].name}
+            {["playtest", "grader"]
+              .map(
+                (task) =>
+                  title(task) +
+                  " · " +
+                  ctx.cfg.llm_providers.find(
+                    (p: Row) => p.id === ctx.cfg.routing[task + "_provider_id"],
+                  )?.name,
+              )
+              .join(" / ")}
           </span>
         </div>
         <div className="split">

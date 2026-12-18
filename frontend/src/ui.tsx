@@ -404,8 +404,8 @@ export function Provider({
   label,
 }: {
   cfg: Row;
-  value: number;
-  onChange: (n: number) => void;
+  value: string;
+  onChange: (id: string) => void;
   label: string;
 }) {
   return (
@@ -413,10 +413,10 @@ export function Provider({
       <select
         value={value}
         aria-label={label}
-        onChange={(e) => onChange(+e.target.value)}
+        onChange={(e) => onChange(e.target.value)}
       >
-        {cfg.profiles.map((p: Row, i: number) => (
-          <option key={i} value={i}>
+        {cfg.llm_providers.map((p: Row) => (
+          <option key={p.id} value={p.id}>
             {p.name}
           </option>
         ))}

@@ -9,9 +9,11 @@ from fastapi import FastAPI, HTTPException, Response, UploadFile, Body
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import cards, comfy, datasets, draft, llm
-from .config import LOCK, ROOT, Workspace, Settings, atomic
+from . import cards, comfy, datasets, draft, llm, concepts
+from .config import LOCK, ROOT, Workspace, Settings, atomic, DEFAULTS
+from .services.llm_provider import smoke_test
 
 Stage = Literal["portrait", "stage1", "stage2"]
 
@@ -21,6 +23,10 @@ def create_app(workspace=None):
     if ws.mock:
         datasets.seed_mock(ws)
     app = FastAPI(title="Character Studio")
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["127.0.0.1", "localhost", "testserver", DEFAULTS["STUDIO_HOST"]],
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -95,7 +101,7 @@ def create_app(workspace=None):
         cfg = ws.cfg
         status, *providers = await asyncio.gather(
             comfy.status(cfg, ws.mock),
-            *[llm.reachable(p, ws.mock) for p in cfg.profiles],
+            *[llm.reachable(p, ws.mock) for p in cfg.llm_providers],
         )
         paths = {
             k: getattr(cfg, k).exists()
@@ -277,6 +283,31 @@ def create_app(workspace=None):
         return json.loads(
             cards.child(ws.data / "grader_runs", cards.safe(uid) + ".json").read_bytes()
         )
+
+    @app.post("/api/system/providers/{provider_id}/test")
+    async def test_provider(provider_id: str):
+        return await smoke_test(ws.cfg.provider(provider_id), ws.mock)
+
+    @app.get("/api/drafter/concept-pools")
+    def pools():
+        return concepts.deck(ws)
+
+    @app.put("/api/drafter/concept-pools")
+    def update_pools(request: concepts.Pools):
+        return concepts.deck(ws, request)
+
+    @app.post("/api/drafter/roll-seeds")
+    def roll(request: concepts.Roll):
+        return concepts.roll(ws, request)
+
+    @app.post("/api/characters/{key}/local-refine")
+    async def refine(key: str, request: draft.Draft):
+        saved = cards.read(ws.cfg, key)
+        if not request.card:
+            request.card = saved
+        elif request.card["data"]["name"] != saved["data"]["name"]:
+            raise HTTPException(409, "Mismatched character")
+        return await draft.step(ws, ws.cfg, 4, request)
 
     @app.post("/api/drafter/step/{index}")
     async def step(index: int, request: draft.Draft):

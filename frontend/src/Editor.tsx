@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import { Refine } from "./Refine";
+import { WandSparkles } from "lucide-react";
 import {
   Plus,
   Copy,
@@ -186,6 +188,7 @@ export default function Editor({ ctx }: { ctx: Context }) {
     [tab, choose] = useState(0),
     [issues, warn] = useState<string[]>([]),
     [raw, setRaw] = useState(false),
+    [refining, refine] = useState(false),
     [modified, mark] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const path = "characters/" + enc(ctx.name);
@@ -286,6 +289,10 @@ export default function Editor({ ctx }: { ctx: Context }) {
                 <h1>{v.full_name || ctx.name}</h1>
               </div>
               <div className="row">
+                <button onClick={() => refine(true)}>
+                  <WandSparkles />
+                  Local Gemma-4 Refine
+                </button>
                 <button onClick={() => create(ctx, ctx.name)}>
                   <Copy />
                   Duplicate
@@ -589,6 +596,20 @@ export default function Editor({ ctx }: { ctx: Context }) {
             </button>
           </div>
         </footer>
+        {refining && (
+          <Refine
+            ctx={ctx}
+            card={card}
+            roster
+            close={() => refine(false)}
+            apply={(next) => {
+              set(next);
+              mark(true);
+              ctx.dirty(true);
+              refine(false);
+            }}
+          />
+        )}
         {raw && (
           <div className="overlay" onClick={() => setRaw(false)}>
             <section className="drawer" onClick={(e) => e.stopPropagation()}>

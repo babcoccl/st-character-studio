@@ -35,11 +35,21 @@ For live use, copy `.env.example` to `.env`, set absolute native paths and run `
 ## Workspace
 
 - Environment variables override .env values. Settings saves path, ComfyUI and provider overrides in studio.config.json. Saved values take precedence on restart. Keys are stored locally in this ignored file and masked in the settings response. A blank key keeps the existing one for the same profile URL. Keep this unauthenticated app bound to loopback.
-- In Settings, choose providers separately for playtesting, judging and drafting. The default is the LAN llama.cpp server. Selected providers receive the corresponding prompts, including character text, transcripts, preference rules for grading or roster traits for drafting. Use local profiles for private material. Connection checks query /models and ComfyUI's queue and LoRA inventory.
+- Fresh installations route passes 1–3 to the Devin CLI example. Pass 4, playtesting, grading and fallback use the configured llama.cpp server. Phase 1 installations retain their existing creative, simulation and grading profiles. The first saved profile handles refinement and fallback. Select the CLI in Settings → Task routing to switch an existing installation.
 - Mock mode redirects files to STUDIO_DATA_DIR/mock, seeds three fictional adult characters and six sample frames on first start, reads fixture rules, and simulates both services. Move the mock directory aside with the server stopped for a fresh demo.
 - The canonical file is CARDS_DIR/&lt;Name&gt;.json. Use the filename stem as the API character identifier. Dataset directories use lowercase names with spaces replaced by underscores. Save JSON updates the visual prompt and preserves extension fields. Sync replaces only chara and ccv3 PNG text chunks. Upload or promote an avatar before syncing a blank card. Duplicate creates a separate card and avatar filename.
 - The editor checks unsaved edits. Use the lint status button for details. The ethnicity and roster checks use text heuristics. Raw JSON shows the whole card. The drafter allows editing cumulative JSON between passes. Without a portrait preview the final draft gets a plain placeholder PNG.
 - The API reference is at http://127.0.0.1:8787/docs. Background job status lives in memory for the current process. Cards, frames, captions, trash and grade reports persist across restarts.
+
+## Providers and drafting
+
+Settings → LLM providers supports OpenAI-compatible HTTP servers and local CLI programs. Check the example executable, model and arguments against your installed CLI, then use **Test provider** for a strict JSON echo. Mock mode simulates this check. Live CLI providers run with your user permissions. Use a trusted executable with a non-interactive text-only mode, one argument per row and no shell quoting. On Windows, point to the native executable or an interpreter with the script as its first argument. Batch shims require a shell.
+
+- `prompt_file` writes a temporary UTF-8 prompt, substitutes `{prompt_file}` once and removes the file after execution. Prefer this mode for long prompts on Windows.
+- `stdin` pipes the prompt to standard input. For short inline prompts, `arg` replaces `{prompt}` once.
+- A failed CLI call can retry once on a different fallback provider. The drafter displays the reason and total latency. Selected providers receive the task context, which can include roster traits, the full draft, taste rules or transcripts. API keys and environment overrides are stored in the local configuration. Blank values retain existing secrets for the same provider and endpoint or executable.
+
+Edit the six pools in Settings or in `STUDIO_DATA_DIR/concept_pools.json` after the first roll. Lock traits to keep them across rolls. The palette weights favor less common hair and eye combinations. Add a twist and pitch three concepts. The provider selector applies to the indicated pass. **Deep refinement** and **Local Gemma-4 Refine** review the current editable card. Select sections and propose changes, then review each field before applying. Save separately to write the card.
 
 ## ComfyUI and training
 

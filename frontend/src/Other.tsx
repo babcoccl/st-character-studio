@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { Execution, Refine } from "./Refine";
+import { ProviderPanel, PoolEditor } from "./Providers";
+import { Wildcards } from "./Wildcards";
 import {
   Plug,
-  Plus,
   RefreshCw,
   FolderOpen,
   Save,
@@ -25,8 +27,8 @@ export function Settings({ ctx }: { ctx: Context }) {
     set({ ...cfg });
     ctx.dirty(true);
   };
-  async function save() {
-    const next = await api("system/config", "PUT", cfg);
+  async function save(settings: Row) {
+    const next = await api("system/config", "PUT", settings);
     set(next);
     ctx.dirty(false);
     await ctx.refresh();
@@ -37,7 +39,7 @@ export function Settings({ ctx }: { ctx: Context }) {
       <main className="page narrow">
         <div className="between">
           <h1>Settings</h1>
-          <button className="primary" onClick={save}>
+          <button className="primary" onClick={() => save(cfg)}>
             <RefreshCw />
             Save & test connections
           </button>
@@ -83,66 +85,9 @@ export function Settings({ ctx }: { ctx: Context }) {
             ))}
           </div>
         </section>
-        <section className="panel stack">
-          <div className="between">
-            <h3>LLM providers</h3>
-            <button
-              onClick={() => {
-                cfg.profiles.push({
-                  name: "New provider",
-                  url: "http://127.0.0.1:8080/v1",
-                  model: "",
-                  key: "",
-                });
-                change();
-              }}
-            >
-              <Plus />
-              Add profile
-            </button>
-          </div>
-          {cfg.profiles.map((p: Row, i: number) => (
-            <section className="subpanel stack" key={i}>
-              <b>
-                {p.name} ·{" "}
-                {ctx.health.providers[i] === undefined
-                  ? "Untested"
-                  : ctx.health.providers[i]
-                    ? "Online"
-                    : "Offline"}
-              </b>
-              <div className="grid">
-                {["name", "url", "model", "key"].map((k) => (
-                  <Input
-                    obj={p}
-                    change={change}
-                    key={k}
-                    k={k}
-                    type={k === "key" ? "password" : "text"}
-                    label={
-                      k === "key"
-                        ? "API key · blank keeps key for same URL"
-                        : title(k)
-                    }
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-          {["playtest", "grading", "drafting"].map((k) => (
-            <Provider
-              key={k}
-              cfg={cfg}
-              value={cfg[k]}
-              label={title(k)}
-              onChange={(i) => {
-                cfg[k] = i;
-                change();
-              }}
-            />
-          ))}
-        </section>
-        <button className="primary" onClick={save}>
+        <ProviderPanel cfg={cfg} change={change} save={save} />
+        <PoolEditor />
+        <button className="primary" onClick={() => save(cfg)}>
           <Save />
           Save settings
         </button>
@@ -150,16 +95,20 @@ export function Settings({ ctx }: { ctx: Context }) {
     </div>
   );
 }
-const passes = [
-  "Concept",
-  "Profiles",
-  "Prose & openings",
-  "World & repertoire",
-];
+const passes = ["Concept", "Profiles", "Prose & openings", "Deep refinement"];
 export function Drafter({ ctx }: { ctx: Context }) {
   const [step, setStep] = useState(0),
     [brief, setBrief] = useState(""),
-    [profile, choose] = useState(ctx.cfg.drafting);
+    [seeds, setSeeds] = useState<Record<string, string>>({}),
+    [overrides, choose] = useState<Record<number, string>>({}),
+    [last, track] = useState<Row>(),
+    [review, refine] = useState<Row>();
+  const next = Math.min(step + 1, 4);
+  const provider = (i: number) =>
+    overrides[i] ||
+    (i === 4
+      ? ctx.cfg.routing.drafter_pass_4_provider_id
+      : ctx.cfg.routing.drafter_pass_1_3_provider_id);
   const [options, setOptions] = useState<Row[]>([]),
     [selected, select] = useState(0),
     [json, update] = useState(""),
@@ -168,18 +117,32 @@ export function Drafter({ ctx }: { ctx: Context }) {
     [warnings, show] = useState<string[]>(),
     [saved, done] = useState("");
   async function generate(index: number) {
+    if (index === 4) {
+      const draft = JSON.parse(json);
+      if (typeof draft?.data?.name !== "string" || !draft.data.name.trim()) {
+        notify(
+          "Restore data.name in the editable draft before refinement.",
+          true,
+        );
+        return;
+      }
+      refine(draft);
+      return;
+    }
     wait(true);
     try {
       const result = await api("drafter/step/" + index, "POST", {
-        brief,
-        profile,
+        custom_twist: brief,
+        seeds,
+        provider_id: provider(index),
         concept: options[selected] || {},
         card: index > 2 ? JSON.parse(json) : {},
       });
       if (index === 1) {
         setOptions(result.concepts);
         select(0);
-      } else update(pretty(result));
+      } else update(pretty(result.card));
+      track(result);
       setStep(index);
       show(undefined);
       preview("");
@@ -238,33 +201,61 @@ export function Drafter({ ctx }: { ctx: Context }) {
           </section>
         ) : (
           <>
-            <section className="panel stack">
+            <section className="panel between routing">
               <Provider
                 cfg={ctx.cfg}
-                label="Drafting provider"
-                value={profile}
-                onChange={choose}
+                label={"Pass " + next + " provider"}
+                value={provider(next)}
+                onChange={(id) => choose({ ...overrides, [next]: id })}
               />
-              <label>
-                Character brief
-                <textarea
-                  rows={5}
-                  placeholder="Age range, motivation, archetype, tone, setting and genre…"
-                  value={brief}
-                  onChange={(e) => setBrief(e.target.value)}
-                />
-              </label>
-              {!step && (
-                <button
-                  className="primary"
-                  disabled={busy || !brief.trim()}
-                  onClick={() => generate(1)}
-                >
-                  <WandSparkles />
-                  Pitch three concepts
-                </button>
-              )}
+              <Execution cfg={ctx.cfg} result={last} />
             </section>
+            {step <= 1 && (
+              <section className="panel stack">
+                <Wildcards seeds={seeds} setSeeds={setSeeds} busy={busy} />
+                <label>
+                  Optional twist / guardrail
+                  <textarea
+                    rows={2}
+                    placeholder="A secret, a boundary or a surprising connection…"
+                    value={brief}
+                    onChange={(e) => setBrief(e.target.value)}
+                  />
+                </label>
+                {!step && (
+                  <button
+                    className="primary"
+                    disabled={
+                      busy ||
+                      Object.keys(seeds).length !== 6 ||
+                      Object.values(seeds).some((v) => !v.trim())
+                    }
+                    onClick={() => generate(1)}
+                  >
+                    <WandSparkles />
+                    Pitch three concepts
+                  </button>
+                )}
+              </section>
+            )}
+            {review && (
+              <Refine
+                ctx={ctx}
+                card={review}
+                initialProvider={provider(4)}
+                close={() => refine(undefined)}
+                apply={(card, meta) => {
+                  choose({ ...overrides, 4: meta.requestedProvider });
+                  update(pretty(card));
+                  track(meta);
+                  setStep(4);
+                  show(undefined);
+                  preview("");
+                  refine(undefined);
+                  ctx.dirty(true);
+                }}
+              />
+            )}
             {step === 1 && (
               <section className="panel stack">
                 {options.map((c, i) => (
@@ -306,7 +297,11 @@ export function Drafter({ ctx }: { ctx: Context }) {
             )}
             {step > 0 && (
               <div className="between">
-                <button disabled={busy} onClick={() => generate(step)}>
+                <button
+                  disabled={busy}
+                  onClick={() => generate(step)}
+                  title={"Pass " + step + " · " + provider(step)}
+                >
                   Regenerate pass
                 </button>
                 {step < 4 ? (

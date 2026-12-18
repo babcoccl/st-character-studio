@@ -525,6 +525,7 @@ code {
   color: #ff9388;
 }
 .toast {
+  pointer-events: none;
   position: fixed;
   z-index: 20;
   bottom: 90px;
@@ -581,6 +582,104 @@ pre,
   margin-left: auto;
   overflow: auto;
   padding: 24px;
+}
+.modal {
+  display: grid;
+  place-items: center;
+  padding: 3vh 3vw;
+}
+.modal > .panel {
+  width: min(680px, 94vw);
+  max-height: 94dvh;
+  overflow: auto;
+}
+.modal > .review {
+  width: min(1060px, 94vw);
+}
+.modal pre {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    13px/1.55 "Inter Variable",
+    sans-serif;
+}
+.diff > div {
+  background: #222228;
+  padding: 12px;
+  border-radius: 8px;
+  max-height: 320px;
+  overflow: auto;
+}
+.diff > div:last-child {
+  background: #182622;
+}
+.diff > div:last-child small {
+  color: var(--green);
+}
+.reviewfoot {
+  position: sticky;
+  bottom: -22px;
+  padding: 14px 0;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.reviewfoot button {
+  margin-left: auto;
+}
+.execution {
+  font-size: 12px;
+  color: var(--green);
+  background: #19302a;
+  padding: 6px 12px;
+  border-radius: 18px;
+}
+.execution.fallback {
+  color: var(--gold);
+  background: #382a1b;
+}
+.routing {
+  padding: 12px 18px;
+  flex-wrap: wrap;
+}
+.routing .field {
+  flex-direction: row;
+  align-items: center;
+  max-width: 100%;
+}
+.routing .field span {
+  white-space: nowrap;
+}
+.slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  gap: 12px;
+}
+.slots .stack {
+  padding: 12px;
+  gap: 9px;
+  font-size: 13px;
+}
+.slots .pinned {
+  border-color: #95703b;
+}
+.slots .pinned svg {
+  color: var(--gold);
+}
+.slots button {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.slots textarea {
+  resize: vertical;
+  line-height: 1.4;
+}
+.slots textarea:disabled {
+  opacity: 1;
+  color: #e4d6c1;
+}
+.heading .row {
+  flex-wrap: wrap;
 }
 select.selector {
   width: auto;

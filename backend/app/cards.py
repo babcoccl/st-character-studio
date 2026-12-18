@@ -184,13 +184,18 @@ def overlay(base, changes):
     return base
 
 
+def avatar_filename(name):
+    if not safe(name).lower().endswith(".png"):
+        raise HTTPException(400, "Avatar must be a PNG")
+    return name
+
+
 def canonical(card):
     data = card["data"]
     ext = data["extensions"]
     v = ext["visual_profile"]
     safe(data["name"])
-    if not safe(v["avatar_file"]).lower().endswith(".png"):
-        raise HTTPException(400, "Avatar must be a PNG")
+    avatar_filename(v["avatar_file"])
     ext.setdefault("sd_character_prompt", {})["positive"] = (
         f"{v['full_name']} is a {v['core_visual']}"
     )
@@ -241,9 +246,7 @@ def visual(card):
 
 
 def avatar(cfg, card):
-    name = safe(visual(card)["avatar_file"])
-    if not name.lower().endswith(".png"):
-        raise HTTPException(400, "Expected PNG")
+    name = avatar_filename(visual(card)["avatar_file"])
     return child(cfg.st_chars_dir, name)
 
 
