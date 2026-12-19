@@ -68,10 +68,10 @@ export const presets: Preset[] = [
     text: "Amplify unconventional motivations, high-stakes tension, and bold risk-taking—layered motives, unpredictable turns, and decisive upper-tier escalation.",
   },
 ];
-function display(value: unknown) {
+export function display(value: unknown) {
   return typeof value === "string" ? value || "—" : pretty(value);
 }
-function fieldLabel(path: string) {
+export function fieldLabel(path: string) {
   if (path === "data.first_mes") return "First message";
   const parts = path.replace(/^data\.(extensions\.)?/, "").split(".");
   return parts

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import {
+  ArrowLeft,
   Undo2,
   ChevronLeft,
   ChevronRight,
@@ -183,7 +184,14 @@ export default function Dataset({ ctx }: { ctx: Context }) {
     <div className="scroll">
       <main className="page">
         <div className="between">
-          <h1>Dataset studio</h1>
+          <div className="row wrap">
+            {ctx.returnToBatch && (
+              <button className="chosen" onClick={ctx.backToBatch}>
+                <ArrowLeft /> Back to Batch Workbench
+              </button>
+            )}
+            <h1>Dataset studio</h1>
+          </div>
           <div className="row">
             <span className="muted">
               ComfyUI ·{" "}

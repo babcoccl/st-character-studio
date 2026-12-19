@@ -2,6 +2,7 @@ import asyncio
 import json
 import random
 from typing import Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -9,19 +10,27 @@ from fastapi import FastAPI, HTTPException, Response, UploadFile, Body
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import cards, comfy, datasets, draft, llm, concepts
+from . import batches, cards, comfy, datasets, draft, llm, concepts, tweaks
 from .config import LOCK, ROOT, Workspace, Settings, atomic, DEFAULTS
 from .services.llm_provider import smoke_test
 
 Stage = Literal["portrait", "stage1", "stage2"]
 
 
+class PortraitPreview(BaseModel):
+    visual_profile: dict | None = None
+    wardrobe_profile: cards.Wardrobe | None = None
+    seed: int | None = Field(None, ge=0, le=2**53 - 1)
+
+
 def create_app(workspace=None):
     ws = workspace or Workspace()
     if ws.mock:
         datasets.seed_mock(ws)
+    batches.archive_latest(ws)
     app = FastAPI(title="Character Studio")
     app.add_middleware(
         TrustedHostMiddleware,
@@ -121,7 +130,7 @@ def create_app(workspace=None):
     async def roster():
         cfg = ws.cfg
         available = (await comfy.status(cfg, ws.mock))["loras"]
-        scores = {r["character"]: r["overall"] for r in reversed(llm.runs(ws))}
+        scores = batches.roster_scores(ws)
         result = []
         roster_cards = list(cards.roster(cfg))
         known = {key: cards.traits(card) for key, card in roster_cards}
@@ -146,6 +155,7 @@ def create_app(workspace=None):
                     lora=version,
                     score=scores.get(key),
                     lint=len(cards.lint(cfg, card, known)),
+                    **tweaks.status(ws, key),
                 )
             )
         return result
@@ -181,27 +191,32 @@ def create_app(workspace=None):
         return cards.read(ws.cfg, key)
 
     @app.put("/api/characters/{key}")
-    def put(key: str, card: cards.Card):
-        return cards.save(ws.cfg, key, card.model_dump(exclude_unset=True))
+    def put(key: str, card: cards.Card, sync_png: bool = False):
+        save = cards.save_and_sync if sync_png else cards.save
+        return save(ws.cfg, key, card.model_dump(exclude_unset=True))
+
+    @app.post("/api/characters/{key}/apply-tweak")
+    def apply_tweak(key: str, selection: tweaks.Selection):
+        return tweaks.apply(ws, key, selection)
+
+    @app.post("/api/characters/{key}/revert-tweak")
+    def revert_tweak(key: str):
+        return tweaks.apply(ws, key)
 
     @app.delete("/api/characters/{key}")
-    def delete_character(key: str):
-        cfg = ws.cfg
+    def delete_character(key: str, batch_id: str | None = None):
         with LOCK:
+            cfg = ws.cfg
+            if batch_id is not None:
+                batches.member(ws, batch_id, key)
             saved = cards.read(cfg, key)
             avatar_path = cards.avatar(cfg, saved)
             json_path = cards.child(cfg.cards_dir, key + ".json")
             json_path.unlink(missing_ok=True)
             avatar_path.unlink(missing_ok=True)
-            latest = draft.latest_batch(ws)
-            if latest and isinstance(latest.get("items"), list):
-                changed = False
-                for item in latest["items"]:
-                    if item.get("name") == key and not item.get("deleted"):
-                        item["deleted"] = True
-                        changed = True
-                if changed:
-                    atomic(ws.data / "batch_latest.json", latest)
+            tweaks.snapshot(ws, key).unlink(missing_ok=True)
+            preview_path(key).unlink(missing_ok=True)
+            batches.mark_deleted(ws, key)
         return dict(deleted=key)
 
     @app.post("/api/characters/{key}/sync-png")
@@ -225,6 +240,79 @@ def create_app(workspace=None):
             ).read_bytes()
         )
         cards.sync(ws.cfg, key, raw)
+
+    async def render_portrait(card, seed):
+        return await comfy.render(
+            ws.cfg,
+            ws.mock,
+            card["data"]["name"],
+            "portrait",
+            comfy.portrait_prompt(card),
+            seed,
+            comfy.Render(),
+            None,
+            face_hint=cards.visual(card).get("core_visual", ""),
+        )
+
+    def preview_path(key):
+        # Dataset renders occupy the top level, including names ending in _preview.
+        folder = cards.child(ws.data / "portraits", cards.roster_id(ws.cfg))
+        return cards.child(folder, cards.safe(key) + "_preview.png")
+
+    def checked_preview(key, version):
+        path = preview_path(key)
+        if not path.is_file():
+            raise HTTPException(404, "Generate a portrait preview first")
+        if version is not None and version != str(path.stat().st_mtime_ns):
+            raise HTTPException(
+                409, "Another preview replaced this one. Generate again."
+            )
+        return path
+
+    @app.post("/api/characters/{key}/portrait/preview")
+    async def preview_portrait(key: str, request: PortraitPreview = PortraitPreview()):
+        with LOCK:
+            path = preview_path(key)
+            card = cards.read(ws.cfg, key)
+        overrides = request.model_dump(
+            exclude_none=True, exclude_unset=True, exclude={"seed"}
+        )
+        cards.overlay(card["data"]["extensions"], overrides)
+        cards.Card.model_validate(card)
+        seed = request.seed if request.seed is not None else random.randrange(2**48)
+        raw = await render_portrait(card, seed)
+        with LOCK:
+            if path != preview_path(key):
+                raise HTTPException(409, "Cards folder changed during rendering")
+            cards.read(ws.cfg, key)  # The card may have been deleted while rendering.
+            atomic(path, raw)
+            version = str(path.stat().st_mtime_ns)
+        return dict(
+            seed=seed,
+            version=version,
+            preview_url=f"/api/characters/{quote(key, safe='')}/portrait/preview?version={version}",
+        )
+
+    @app.get("/api/characters/{key}/portrait/preview")
+    def get_preview(key: str, version: str | None = None):
+        with LOCK:
+            raw = checked_preview(key, version).read_bytes()
+        return Response(
+            raw, media_type="image/png", headers={"Cache-Control": "no-store"}
+        )
+
+    @app.delete("/api/characters/{key}/portrait/preview")
+    def discard_preview(key: str, version: str | None = None):
+        with LOCK:
+            checked_preview(key, version).unlink()
+
+    @app.post("/api/characters/{key}/portrait/apply")
+    def apply_portrait(key: str, version: str | None = None):
+        with LOCK:
+            path = checked_preview(key, version)
+            cards.sync(ws.cfg, key, path.read_bytes())
+            path.unlink()
+        return dict(applied=key)
 
     @app.get("/api/characters/{key}/lint")
     def lint(key: str):
@@ -350,44 +438,55 @@ def create_app(workspace=None):
     def drafter_presets():
         return draft.pass4_presets(ws.mock)
 
+    def batch_resource(cfg):
+        return "drafter:batch:" + cards.roster_id(cfg)
+
     @app.post("/api/drafter/batch")
     async def batch_start(request: draft.BatchRequest):
         cfg = ws.cfg
-        return start(
-            "drafter:batch",
+        started = start(
+            batch_resource(cfg),
             draft.batch_total_steps(request),
             lambda j: draft.batch_generate(ws, cfg, request, j),
         )
+        return dict(**started, batch_id=started["job_id"])
 
     @app.get("/api/drafter/batch/latest")
     def batch_latest():
+        resource = batch_resource(ws.cfg)
         active = next(
             (
                 j
                 for j in jobs.values()
-                if j["resource"] == "drafter:batch"
-                and j["status"] in ("pending", "running")
+                if j["resource"] == resource and j["status"] in ("pending", "running")
             ),
             None,
         )
-        return dict(active_job=active, latest=draft.latest_batch(ws))
+        latest = batches.latest(ws)
+        if latest:
+            batches.hydrate(ws, latest)
+            if active and latest["batch_id"] == active["job_id"]:
+                active = {**active, "items": latest["items"]}
+        return dict(active_job=active, latest=latest)
+
+    @app.get("/api/drafter/batches")
+    def batch_history():
+        return batches.summaries(ws)
+
+    @app.get("/api/drafter/batches/{batch_id}")
+    def batch_detail(batch_id: str):
+        return batches.hydrate(ws, batches.load(ws, batch_id))
+
+    @app.put("/api/drafter/batches/{batch_id}/keep")
+    def keep(batch_id: str, name: str = Body(), kept: bool = Body()):
+        batches.set_kept(ws, batch_id, name, kept)
+        return dict(name=name, kept=kept)
 
     @app.post("/api/drafter/portrait")
     async def preview_avatar(card: cards.Card):
         data = card.model_dump()
         key = data["data"]["name"]
-        v = cards.visual(data)
-        raw = await comfy.render(
-            ws.cfg,
-            ws.mock,
-            key,
-            "portrait",
-            comfy.portrait_prompt(data),
-            random.randrange(2**48),
-            comfy.Render(),
-            None,
-            face_hint=v.get("core_visual", ""),
-        )
+        raw = await render_portrait(data, random.randrange(2**48))
         atomic(cards.child(ws.data / "drafts", cards.safe(key) + ".png"), raw)
         return Response(raw, media_type="image/png")
 

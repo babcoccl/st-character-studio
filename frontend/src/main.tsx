@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./style.css";
-import { api, Row, Person, Context } from "./ui";
+import { api, Row, Person, Context, BatchSelection } from "./ui";
 import Editor from "./Editor";
 import Dataset from "./Dataset";
 import Grader from "./Grader";
@@ -26,6 +26,7 @@ function App() {
     [name, setName] = useState(""),
     [dirty, setDirty] = useState(false),
     [drafterMode, setDrafterMode] = useState<"single" | "batch">("single"),
+    [batch, selectBatch] = useState<BatchSelection>({ id: "", character: "" }),
     [returnToBatch, setReturnToBatch] = useState(false),
     [initialRunId, setInitialRunId] = useState("");
   const [people, setPeople] = useState<Person[]>([]),
@@ -33,21 +34,27 @@ function App() {
     [health, setHealth] = useState<Row>(),
     [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<Row>();
-  async function refresh() {
-    const [rows, c, h] = await Promise.all([
-      api<Person[]>("characters"),
-      api("system/config"),
-      api("system/health"),
-    ]);
+  const rosterRequest = useRef(0);
+  const refreshRoster = useCallback(async () => {
+    const request = ++rosterRequest.current;
+    const rows = await api<Person[]>("characters");
+    if (request !== rosterRequest.current) return;
     setPeople(rows);
-    setCfg(c);
-    setHealth(h);
     setVersion(Date.now());
     setName((old) =>
       rows.some((x) => x.name === old)
         ? old
         : rows.find((x) => x.name === "Elena")?.name || rows[0]?.name || "",
     );
+  }, []);
+  async function refresh() {
+    const [c, h] = await Promise.all([
+      api("system/config"),
+      api("system/health"),
+      refreshRoster(),
+    ]);
+    setCfg(c);
+    setHealth(h);
   }
   useEffect(() => {
     let timer = 0;
@@ -122,13 +129,20 @@ function App() {
           name,
           select,
           refresh,
+          refreshRoster,
           cfg,
           health,
           version,
           go,
           dirty: setDirty,
+          isDirty: dirty,
+          leave,
           drafterMode,
-          setDrafterMode,
+          setDrafterMode: (mode) => {
+            if (mode !== drafterMode && leave()) setDrafterMode(mode);
+          },
+          batch,
+          selectBatch,
           returnToBatch,
           initialRunId,
           openFromBatch,
@@ -167,15 +181,12 @@ function App() {
         </div>
       </header>
       {ctx ? (
-        <View key={page + ":" + (page === 3 ? "draft" : name)} ctx={ctx} />
+        <View key={page + ":" + (page === 3 ? drafterMode : name)} ctx={ctx} />
       ) : (
         <p className="empty">Connecting to studio…</p>
       )}
       {notice && (
-        <div
-          role="status"
-          className={"toast " + (notice.error ? "error" : "")}
-        >
+        <div role="status" className={"toast " + (notice.error ? "error" : "")}>
           {notice.error ? <TriangleAlert /> : <CheckCircle2 />}
           {notice.message}
         </div>

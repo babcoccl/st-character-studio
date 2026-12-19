@@ -5,6 +5,7 @@ import re
 import struct
 import zlib
 from copy import deepcopy
+from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
 from PIL import Image
@@ -234,6 +235,11 @@ def read(cfg, key):
     return overlay(blank(raw["data"]["name"]), raw)
 
 
+def roster_id(cfg):
+    """Stable namespace for files belonging to one configured Cards folder."""
+    return uuid5(NAMESPACE_URL, cfg.cards_dir.resolve().as_uri()).hex
+
+
 def roster(cfg):
     for p in sorted(cfg.cards_dir.glob("*.json")):
         try:
@@ -320,6 +326,21 @@ def sync(cfg, key, raw=None):
         if raw is None and not dest.is_file():
             raise HTTPException(404, "Upload or generate an avatar first")
         atomic(dest, embed(dest.read_bytes() if raw is None else raw, card))
+
+
+def save_and_sync(cfg, key, card):
+    with LOCK:
+        path = child(cfg.cards_dir, safe(key) + ".json")
+        if not path.is_file():
+            raise HTTPException(404, "Card not found")
+        previous = path.read_bytes()
+        saved = save(cfg, key, card)
+        try:
+            sync(cfg, key)
+        except Exception:
+            atomic(path, previous)
+            raise
+        return saved
 
 
 def traits(card):

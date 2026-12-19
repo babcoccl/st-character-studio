@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { Refine } from "./Refine";
+import { Portrait } from "./Portrait";
 import { WandSparkles, ArrowLeft } from "lucide-react";
 import {
   Plus,
@@ -8,7 +9,6 @@ import {
   RefreshCw,
   Braces,
   Save,
-  Camera,
   UserRound,
   SlidersHorizontal,
   Shirt,
@@ -21,7 +21,6 @@ import {
   X,
   ScanFace,
   Filter,
-  Image as Picture,
 } from "lucide-react";
 import {
   api,
@@ -144,7 +143,7 @@ function Roster({ ctx }: { ctx: Context }) {
                   <strong>{p.name}</strong>
                   {p.score != null && (
                     <small className="gold">
-                      {(p.score / 10).toFixed(1)}/10
+                      {p.score}/100
                     </small>
                   )}
                 </div>
@@ -190,7 +189,6 @@ export default function Editor({ ctx }: { ctx: Context }) {
     [raw, setRaw] = useState(false),
     [refining, refine] = useState(false),
     [modified, mark] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
   const path = "characters/" + enc(ctx.name);
   useEffect(() => {
     if (ctx.name) api(path).then(set);
@@ -261,21 +259,12 @@ export default function Editor({ ctx }: { ctx: Context }) {
     );
   }
   async function save(sync: boolean) {
-    const saved = await api(path, "PUT", card);
+    const saved = await api(path + (sync ? "?sync_png=true" : ""), "PUT", card);
     set(saved);
     ctx.dirty(false);
     mark(false);
-    await ctx.refresh();
-    if (sync) await api(path + "/sync-png", "POST");
+    await ctx.refreshRoster();
     notify(sync ? "Card saved and PNG synced" : "Card saved");
-  }
-  async function upload(image?: File) {
-    if (!image) return;
-    const form = new FormData();
-    form.append("file", image);
-    await api(path + "/avatar", "POST", form);
-    await ctx.refresh();
-    notify("Avatar updated");
   }
   return (
     <div className="workspace">
@@ -292,7 +281,7 @@ export default function Editor({ ctx }: { ctx: Context }) {
                 {ctx.returnToBatch && (
                   <button className="chosen" onClick={ctx.backToBatch}>
                     <ArrowLeft />
-                    Back to Batch factory
+                    Back to Batch Workbench
                   </button>
                 )}
                 <button onClick={() => refine(true)}>
@@ -327,31 +316,7 @@ export default function Editor({ ctx }: { ctx: Context }) {
             {tab === 0 && (
               <>
                 <div className="visual">
-                  <div
-                    className="portrait"
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      upload(e.dataTransfer.files[0]);
-                    }}
-                  >
-                    {ctx.person?.avatar ? (
-                      <img src={"/api/" + path + "/avatar?v=" + ctx.version} />
-                    ) : (
-                      <Picture size={48} />
-                    )}
-                    <input
-                      ref={file}
-                      type="file"
-                      hidden
-                      accept="image/png"
-                      onChange={(e) => upload(e.target.files?.[0])}
-                    />
-                    <button onClick={() => file.current?.click()}>
-                      <Camera />
-                      Replace avatar
-                    </button>
-                  </div>
+                  <Portrait ctx={ctx} name={ctx.name} card={card} />
                   <section className="panel stack">
                     <h3>
                       <UserRound />

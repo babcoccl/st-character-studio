@@ -75,7 +75,10 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await button("Settings").click();
   await button("Edit Devin CLI (Astra 6.3)").click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Argument 4", { exact: true })).toHaveValue(
+  await expect(dialog.getByLabel("Argument 7", { exact: true })).toHaveValue(
+    "--prompt-file",
+  );
+  await expect(dialog.getByLabel("Argument 8", { exact: true })).toHaveValue(
     "{prompt_file}",
   );
   await expect(dialog.getByLabel("Input mode")).toHaveValue("prompt_file");
@@ -150,4 +153,60 @@ test("edit, prune, grade and draft in the isolated studio", async ({
     await button(action).click();
   await expect(page.getByLabel("Mira Vale")).toBeChecked();
   expect(errors).toEqual([]);
+});
+
+test("switching to Batch factory guards an unpitched single-card twist", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Drafter").click();
+  const twist = page.getByRole("textbox", {
+    name: "Optional twist / guardrail",
+    exact: true,
+  });
+  await twist.fill("A late arrival");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await button("Batch factory").click();
+  await expect(twist).toHaveValue("A late arrival");
+  page.once("dialog", (dialog) => dialog.accept());
+  await button("Batch factory").click();
+  await expect(button("Configure & run")).toBeVisible();
+  await button("Single card").click();
+  await expect(twist).toHaveValue("");
+});
+
+test("batch sorting stays in view alongside the selected inspector", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Drafter").click();
+  await button("Batch factory").click();
+  await page.getByLabel(/Characters to generate/).fill("2");
+  await button("Batch generate 2 characters").click();
+  const cohort = page.getByRole("region", { name: "Batch cohort" });
+  const sort = cohort.getByLabel("Sort cohort");
+  await expect(cohort.getByRole("button", { name: /^Inspect / })).toHaveCount(
+    2,
+    { timeout: 15000 },
+  );
+  for (const [width, height] of [
+    [1280, 800],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(sort).toBeInViewport({ ratio: 1 });
+    expect(
+      await cohort.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await expect(button("Tweak from evaluation")).toBeInViewport({ ratio: 1 });
+    await expect(button("Re-grade")).toBeInViewport({ ratio: 1 });
+  }
+  const selected = cohort.locator('.select-card[aria-pressed="true"]');
+  const original = await selected.getAttribute("aria-label");
+  await sort.selectOption("name");
+  await expect(selected).toHaveAttribute("aria-label", original!);
 });

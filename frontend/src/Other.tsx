@@ -32,6 +32,8 @@ export function Settings({ ctx }: { ctx: Context }) {
   async function save(settings: Row) {
     const next = await api("system/config", "PUT", settings);
     set(next);
+    if (next.cards_dir !== ctx.cfg.cards_dir)
+      ctx.selectBatch({ id: "", character: "" });
     ctx.dirty(false);
     await ctx.refresh();
     notify("Settings saved and connections checked");
@@ -183,9 +185,9 @@ export function Drafter({ ctx }: { ctx: Context }) {
   }
   return (
     <div className="scroll">
-      <main className="page narrow">
+      <main className={mode === "batch" ? "page factory" : "page narrow"}>
         <div className="between">
-          <h1>Card drafter</h1>
+          <h1>{mode === "batch" ? "Batch factory" : "Card drafter"}</h1>
           <div className="row">
             <button
               type="button"
@@ -236,7 +238,10 @@ export function Drafter({ ctx }: { ctx: Context }) {
                     cfg={ctx.cfg}
                     label={"Pass " + next + " provider"}
                     value={provider(next)}
-                    onChange={(id) => choose({ ...overrides, [next]: id })}
+                    onChange={(id) => {
+                      choose({ ...overrides, [next]: id });
+                      ctx.dirty(true);
+                    }}
                   />
                   <Execution cfg={ctx.cfg} result={last} />
                 </section>
@@ -244,9 +249,16 @@ export function Drafter({ ctx }: { ctx: Context }) {
                   <section className="panel stack">
                     <Wildcards
                       seeds={seeds}
-                      setSeeds={setSeeds}
+                      setSeeds={(values) => {
+                        // The initial automatic roll is the untouched default.
+                        if (Object.keys(seeds).length) ctx.dirty(true);
+                        setSeeds(values);
+                      }}
                       locked={locked}
-                      setLocked={setLocked}
+                      setLocked={(values) => {
+                        setLocked(values);
+                        ctx.dirty(true);
+                      }}
                       busy={busy}
                     />
                     <label>
@@ -255,7 +267,10 @@ export function Drafter({ ctx }: { ctx: Context }) {
                         rows={2}
                         placeholder="A secret, a boundary or a surprising connection…"
                         value={brief}
-                        onChange={(e) => setBrief(e.target.value)}
+                        onChange={(e) => {
+                          setBrief(e.target.value);
+                          ctx.dirty(true);
+                        }}
                       />
                     </label>
                     {!step && (

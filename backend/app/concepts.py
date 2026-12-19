@@ -64,9 +64,9 @@ def palette_hits(value, traits):
     return hits
 
 
-def roll(ws, request):
+def roll(ws, request, *, cfg=None):
     choices = deck(ws)
-    roster = [card for _, card in cards.roster(ws.cfg)]
+    roster = [card for _, card in cards.roster(cfg or ws.cfg)]
     traits = [cards.traits(c) for c in roster]
     texts = [json.dumps(c["data"], ensure_ascii=False).casefold() for c in roster]
     if request.genre_filter and "genre_setting" not in request.locked:
