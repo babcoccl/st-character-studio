@@ -5,6 +5,7 @@ import re
 import struct
 import zlib
 from copy import deepcopy
+from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
 from PIL import Image
@@ -232,6 +233,11 @@ def read(cfg, key):
         raise HTTPException(404, "Card not found")
     raw = json.loads(path.read_text("utf-8-sig"))
     return overlay(blank(raw["data"]["name"]), raw)
+
+
+def roster_id(cfg):
+    """Stable namespace for files belonging to one configured Cards folder."""
+    return uuid5(NAMESPACE_URL, cfg.cards_dir.resolve().as_uri()).hex
 
 
 def roster(cfg):

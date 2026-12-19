@@ -204,7 +204,7 @@ def test_portrait_preview_live_overrides_and_lossless_apply(studio, monkeypatch)
     assert "Red jacket and Blue jeans" in args[4]
     assert args[5] == preview["seed"] == 0 and args[6] == comfy.Render()
     assert kwargs == {"face_hint": "Short silver hair"}
-    temp = ws.data / "portraits" / "Elena_preview.png"
+    temp = ws.data / "portraits" / cards.roster_id(ws.cfg) / "Elena_preview.png"
     png = client.get(preview["preview_url"]).content
     assert temp.read_bytes() == png
     assert client.get(url).json() == original
@@ -222,6 +222,18 @@ def test_portrait_preview_live_overrides_and_lossless_apply(studio, monkeypatch)
         client.get(url).json()["data"]["extensions"]["visual_profile"]
         == original["data"]["extensions"]["visual_profile"]
     )
+
+
+def test_preview_and_delete_leave_other_dataset_portrait_intact(studio):
+    ws, client = studio
+    other = ws.data / "portraits" / "Elena_preview.png"
+    atomic(other, b"existing dataset render")
+    url = "/api/characters/Elena"
+    preview = client.post(url + "/portrait/preview").json()
+    assert other.read_bytes() == b"existing dataset render"
+    assert client.delete(preview["preview_url"]).is_success
+    assert client.delete(url).is_success
+    assert other.read_bytes() == b"existing dataset render"
 
 
 def test_portrait_reroll_stale_preview_and_discard(studio):

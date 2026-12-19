@@ -253,7 +253,9 @@ def create_app(workspace=None):
         )
 
     def preview_path(key):
-        return cards.child(ws.data / "portraits", cards.safe(key) + "_preview.png")
+        # Dataset renders occupy the top level, including names ending in _preview.
+        folder = cards.child(ws.data / "portraits", cards.roster_id(ws.cfg))
+        return cards.child(folder, cards.safe(key) + "_preview.png")
 
     def checked_preview(key, version):
         path = preview_path(key)
@@ -267,7 +269,9 @@ def create_app(workspace=None):
 
     @app.post("/api/characters/{key}/portrait/preview")
     async def preview_portrait(key: str, request: PortraitPreview = PortraitPreview()):
-        card = cards.read(ws.cfg, key)
+        with LOCK:
+            path = preview_path(key)
+            card = cards.read(ws.cfg, key)
         overrides = request.model_dump(
             exclude_none=True, exclude_unset=True, exclude={"seed"}
         )
@@ -276,8 +280,9 @@ def create_app(workspace=None):
         seed = request.seed if request.seed is not None else random.randrange(2**48)
         raw = await render_portrait(card, seed)
         with LOCK:
+            if path != preview_path(key):
+                raise HTTPException(409, "Cards folder changed during rendering")
             cards.read(ws.cfg, key)  # The card may have been deleted while rendering.
-            path = preview_path(key)
             atomic(path, raw)
             version = str(path.stat().st_mtime_ns)
         return dict(
