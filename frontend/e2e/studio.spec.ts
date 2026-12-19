@@ -154,3 +154,36 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await expect(page.getByLabel("Mira Vale")).toBeChecked();
   expect(errors).toEqual([]);
 });
+
+test("batch sorting stays in view alongside the selected inspector", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Drafter").click();
+  await button("Batch factory").click();
+  await page.getByLabel(/Characters to generate/).fill("2");
+  await button("Batch generate 2 characters").click();
+  const cohort = page.getByRole("region", { name: "Batch cohort" });
+  const sort = cohort.getByLabel("Sort cohort");
+  await expect(cohort.getByRole("button", { name: /^Inspect / })).toHaveCount(
+    2,
+    { timeout: 15000 },
+  );
+  for (const [width, height] of [
+    [1280, 800],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(sort).toBeInViewport({ ratio: 1 });
+    expect(
+      await cohort.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await expect(button("Tweak from evaluation")).toBeVisible();
+  }
+  const selected = cohort.locator('.select-card[aria-pressed="true"]');
+  const original = await selected.getAttribute("aria-label");
+  await sort.selectOption("name");
+  await expect(selected).toHaveAttribute("aria-label", original!);
+});

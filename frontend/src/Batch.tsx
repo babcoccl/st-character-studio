@@ -377,7 +377,9 @@ export function Batch({ ctx }: { ctx: Context }) {
                         <input
                           aria-label={label + " pins"}
                           value={draftInputs[dim] || ""}
-                          placeholder={placeholders[dim] || "Type + Enter…"}
+                          placeholder={
+                            list.length ? "+ Add" : placeholders[dim]
+                          }
                           onChange={(e) =>
                             setDraftInputs((cur) => ({
                               ...cur,

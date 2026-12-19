@@ -1005,14 +1005,18 @@ button.pitch.chosen span {
 .cohort-list {
   gap: 10px;
 }
+.cohort > * {
+  flex-shrink: 0;
+}
 .cohort select {
   font-size: 12px;
   padding: 8px 6px;
-  flex-shrink: 0;
 }
 .cohort-controls {
   padding-top: 10px;
   border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .batchrow {
   display: grid;
@@ -1025,6 +1029,9 @@ button.pitch.chosen span {
 .batchrow.focused {
   border-color: #a8793a;
   background: #2a241d;
+}
+.batchrow.focused .select-card:hover {
+  background: transparent;
 }
 .select-card {
   background: transparent;
@@ -1237,6 +1244,28 @@ button.pitch.chosen span {
 }
 .scroll:has(.workbench) + .toast {
   bottom: 18px;
+}
+@media (min-width: 1021px) and (max-height: 850px) {
+  .inspector-body {
+    padding-top: 12px;
+    gap: 10px;
+  }
+  .spotlight {
+    grid-template-columns: 215px minmax(0, 1fr);
+  }
+  .look .avatar-panel > .flat {
+    padding-block: 3px;
+  }
+  .evaluation {
+    gap: 7px;
+  }
+  .inspector .critique,
+  .inspector .score-bars {
+    gap: 5px;
+  }
+  .inspector .critique {
+    padding-top: 8px;
+  }
 }
 @media (max-width: 1140px) {
   .factory .panel {
