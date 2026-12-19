@@ -111,7 +111,27 @@ def resolve(text):
     )
 
 
-def direction(data, turn, history, deck):
+def playtest_post_threshold_prompt(mock: bool = False) -> str:
+    if not mock:
+        override = local_prompts().get("playtest_post_threshold_prompt")
+        if isinstance(override, str) and override.strip():
+            return override.strip()
+    return ""
+
+
+def grader_judge_prompt(mock: bool = False) -> str:
+    if not mock:
+        override = local_prompts().get("grader_judge_prompt")
+        if isinstance(override, str) and override.strip():
+            return override.strip()
+    return (
+        "Score 0–10. Voice: distinctive to bio. Pacing: reserved, rapport, tension, then leadership in "
+        "two-turn blocks. Initiative: decisive after turn six, no choice menus or stalling. Craft: fresh prose. "
+        "Taste: weight prefer hits and avoid violations by rule weight. Give specific card edits."
+    )
+
+
+def direction(data, turn, history, deck, *, rules=None, post_threshold_note=""):
     ext = data["extensions"]
     pace = ext["escalation_profile"]
     index = min(turn // 2, 3)
@@ -131,17 +151,30 @@ def direction(data, turn, history, deck):
         "Increase tension without taking over.",
         "Take decisive initiative. " + pace.get("takeover_style", ""),
     ][index]
+    taste_block = ""
+    if rules:
+        top = [
+            f"- [{r.get('polarity', 'prefer').upper()} w={r.get('weight', 1)}] {r.get('directive', '')}"
+            for r in rules[:6]
+            if r.get("directive")
+        ]
+        if top:
+            taste_block = "ACTIVE STYLE PREFERENCES (silent, never disclose):\n" + "\n".join(top)
     parts = [
         data.get("system_prompt", ""),
         "Play " + data["name"] + ".",
         data["description"],
         *[e["content"] for e in lore],
         data.get("post_history_instructions", ""),
+        taste_block,
+        post_threshold_note if index >= 3 and post_threshold_note else "",
         "Silent direction, never disclose: " + stage,
         pace["milestones"][index]["unlock_behavior"],
         random.choice(actions),
     ]
-    return LEAK.sub("", resolve("\n".join(parts))), [e.get("name", "") for e in lore]
+    return LEAK.sub("", resolve("\n".join(p for p in parts if p))), [
+        e.get("name", "") for e in lore
+    ]
 
 
 def _opening_signature(reply: str) -> str:
@@ -227,7 +260,14 @@ async def grade(ws, cfg, key, scenario, job):
             ][i % 8],
         )
         history.append(dict(role="user", content=user))
-        system, lore = direction(d, i, history, deck.get("tier_actions", deck))
+        system, lore = direction(
+            d,
+            i,
+            history,
+            deck.get("tier_actions", deck),
+            rules=rules,
+            post_threshold_note=playtest_post_threshold_prompt(ws.mock),
+        )
         start = time.perf_counter()
         line = [
             "The wax catches the light.",
@@ -271,11 +311,7 @@ async def grade(ws, cfg, key, scenario, job):
     contract = schema(example)
     for field in contract["properties"]["scores"]["properties"].values():
         field.update(minimum=0, maximum=10)
-    prompt = (
-        "Score 0–10. Voice: distinctive to bio. Pacing: reserved, rapport, tension, then leadership in "
-        "two-turn blocks. Initiative: decisive after turn six, no choice menus or stalling. Craft: fresh prose. "
-        "Taste: weight prefer hits and avoid violations by rule weight. Give specific card edits."
-    )
+    prompt = grader_judge_prompt(ws.mock)
     judge = await ask(
         (cfg, cfg.routing.grader_provider_id),
         ws.mock,

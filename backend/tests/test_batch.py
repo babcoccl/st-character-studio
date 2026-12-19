@@ -192,3 +192,20 @@ def test_tweak_from_report_endpoint(tmp_path):
         assert first["path"] == "data.post_history_instructions"
         assert first["reason"]
         assert first["after"] != first["before"]
+
+
+def test_direction_post_threshold_gating_and_rules():
+    from app import cards
+
+    d = cards.blank("Sample")["data"]
+    rules = [dict(polarity="prefer", weight=9, directive="Use crisp sensory detail")]
+    early, _ = llm.direction(
+        d, 0, [], {}, rules=rules, post_threshold_note="POST_THRESHOLD_ONLY"
+    )
+    late, _ = llm.direction(
+        d, 6, [], {}, rules=rules, post_threshold_note="POST_THRESHOLD_ONLY"
+    )
+    assert "POST_THRESHOLD_ONLY" not in early
+    assert "POST_THRESHOLD_ONLY" in late
+    assert "Use crisp sensory detail" in early
+    assert "Use crisp sensory detail" in late
