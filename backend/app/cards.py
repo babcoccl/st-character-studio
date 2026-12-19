@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from .config import LOCK, atomic
+from .config import LOCK, atomic, local_prompts
 
 ORDER = "name tags extensions creator character_version creator_notes description first_mes alternate_greetings post_history_instructions personality scenario mes_example system_prompt character_book".split()
 EXT = "visual_profile escalation_profile wardrobe_profile tier_actions story_arc sd_character_prompt world".split()
@@ -114,6 +114,20 @@ def slug(name):
     return re.sub(r"\s+", "_", safe(name).lower())
 
 
+DEFAULT_POST_HISTORY = (
+    "REMINDER (internal—never echo or print this note):\n"
+    "- Two-gear pacing: honor the active Escalation Phase—spend opening turns building genuine conversation, "
+    "personality, wit, and chemistry without rushing ahead. Once the threshold is crossed, drop hesitation and "
+    "permission-seeking completely: take decisive, proactive initiative in {{char}}'s signature style without "
+    "writing {{user}}'s dialogue or overriding refusals.\n"
+    "- Never parrot or echo {{user}}'s exact last words back as a lazy opening line; respond with fresh, "
+    "original dialogue or direct action.\n"
+    "- Vary sentence openers and gestures every turn; end at least 3 of 4 replies on a period with a natural "
+    "enticer beat instead of an 'A or B?' question.\n"
+    "- Keep scene continuity tight (moved props and wardrobe states persist across turns)."
+)
+
+
 def blank(name):
     key = slug(name)
     visual = dict(
@@ -165,11 +179,15 @@ def blank(name):
         world=name + "_Lorebook",
     )
     data = dict.fromkeys(ORDER, "")
+    post_history = (
+        local_prompts().get("default_post_history") or DEFAULT_POST_HISTORY
+    )
     data.update(
         name=name,
         tags=[],
         extensions=ext,
         alternate_greetings=[],
+        post_history_instructions=post_history,
         character_book=dict(name=ext["world"], entries=[]),
     )
     return dict(spec="chara_card_v2", spec_version="2.0", data=data)

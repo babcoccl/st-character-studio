@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Execution, Refine } from "./Refine";
+import { Batch } from "./Batch";
 import { ProviderPanel, PoolEditor } from "./Providers";
 import { Wildcards } from "./Wildcards";
 import {
@@ -10,6 +11,7 @@ import {
   WandSparkles,
   ArrowRight,
   Image,
+  Layers,
 } from "lucide-react";
 import {
   Context,
@@ -97,9 +99,12 @@ export function Settings({ ctx }: { ctx: Context }) {
 }
 const passes = ["Concept", "Profiles", "Prose & openings", "Deep refinement"];
 export function Drafter({ ctx }: { ctx: Context }) {
+  const mode = ctx.drafterMode;
+  const setMode = ctx.setDrafterMode;
   const [step, setStep] = useState(0),
     [brief, setBrief] = useState(""),
     [seeds, setSeeds] = useState<Record<string, string>>({}),
+    [locked, setLocked] = useState<Record<string, boolean>>({}),
     [overrides, choose] = useState<Record<number, string>>({}),
     [last, track] = useState<Row>(),
     [review, refine] = useState<Row>();
@@ -134,6 +139,7 @@ export function Drafter({ ctx }: { ctx: Context }) {
       const result = await api("drafter/step/" + index, "POST", {
         custom_twist: brief,
         seeds,
+        pinned_dimensions: Object.keys(locked).filter((k) => locked[k]),
         provider_id: provider(index),
         concept: options[selected] || {},
         card: index > 2 ? JSON.parse(json) : {},
@@ -178,176 +184,215 @@ export function Drafter({ ctx }: { ctx: Context }) {
   return (
     <div className="scroll">
       <main className="page narrow">
-        <h1>Card drafter</h1>
-        <div className="steps">
-          {passes.map((s, i) => (
-            <span key={s} className={i + 1 <= step ? "gold" : ""}>
-              {i + 1} · {s}
-            </span>
-          ))}
-        </div>
-        {saved ? (
-          <section className="panel stack">
-            <h2>{saved} saved</h2>
+        <div className="between">
+          <h1>Card drafter</h1>
+          <div className="row">
             <button
-              className="primary"
-              onClick={() => {
-                ctx.select(saved);
-                ctx.go(2);
-              }}
+              type="button"
+              className={mode === "single" ? "chosen" : ""}
+              onClick={() => setMode("single")}
             >
-              Send to playtest grader <ArrowRight />
+              <WandSparkles />
+              Single card
             </button>
-          </section>
+            <button
+              type="button"
+              className={mode === "batch" ? "chosen" : ""}
+              onClick={() => setMode("batch")}
+            >
+              <Layers />
+              Batch factory
+            </button>
+          </div>
+        </div>
+        {mode === "batch" ? (
+          <Batch ctx={ctx} />
         ) : (
           <>
-            <section className="panel between routing">
-              <Provider
-                cfg={ctx.cfg}
-                label={"Pass " + next + " provider"}
-                value={provider(next)}
-                onChange={(id) => choose({ ...overrides, [next]: id })}
-              />
-              <Execution cfg={ctx.cfg} result={last} />
-            </section>
-            {step <= 1 && (
+            <div className="steps">
+              {passes.map((s, i) => (
+                <span key={s} className={i + 1 <= step ? "gold" : ""}>
+                  {i + 1} · {s}
+                </span>
+              ))}
+            </div>
+            {saved ? (
               <section className="panel stack">
-                <Wildcards seeds={seeds} setSeeds={setSeeds} busy={busy} />
-                <label>
-                  Optional twist / guardrail
-                  <textarea
-                    rows={2}
-                    placeholder="A secret, a boundary or a surprising connection…"
-                    value={brief}
-                    onChange={(e) => setBrief(e.target.value)}
-                  />
-                </label>
-                {!step && (
-                  <button
-                    className="primary"
-                    disabled={
-                      busy ||
-                      Object.keys(seeds).length !== 6 ||
-                      Object.values(seeds).some((v) => !v.trim())
-                    }
-                    onClick={() => generate(1)}
-                  >
-                    <WandSparkles />
-                    Pitch three concepts
-                  </button>
-                )}
-              </section>
-            )}
-            {review && (
-              <Refine
-                ctx={ctx}
-                card={review}
-                initialProvider={provider(4)}
-                close={() => refine(undefined)}
-                apply={(card, meta) => {
-                  choose({ ...overrides, 4: meta.requestedProvider });
-                  update(pretty(card));
-                  track(meta);
-                  setStep(4);
-                  show(undefined);
-                  preview("");
-                  refine(undefined);
-                  ctx.dirty(true);
-                }}
-              />
-            )}
-            {step === 1 && (
-              <section className="panel stack">
-                {options.map((c, i) => (
-                  <button
-                    className={i === selected ? "chosen" : ""}
-                    key={i}
-                    onClick={() => select(i)}
-                  >
-                    {c.name} · {c.pitch}
-                  </button>
-                ))}
-                <div className="grid">
-                  {Object.keys(options[selected]).map((k) => (
-                    <Input
-                      key={k}
-                      obj={options[selected]}
-                      k={k}
-                      change={() => setOptions([...options])}
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
-            {step > 1 && (
-              <section className="panel stack">
-                <h3>{passes[step - 1]}</h3>
-                <textarea
-                  className="json"
-                  aria-label="Editable draft"
-                  rows={20}
-                  value={json}
-                  onChange={(e) => {
-                    update(e.target.value);
-                    show(undefined);
-                    preview("");
-                  }}
-                />
-              </section>
-            )}
-            {step > 0 && (
-              <div className="between">
+                <h2>{saved} saved</h2>
                 <button
-                  disabled={busy}
-                  onClick={() => generate(step)}
-                  title={"Pass " + step + " · " + provider(step)}
+                  className="primary"
+                  onClick={() => {
+                    ctx.select(saved);
+                    ctx.go(2);
+                  }}
                 >
-                  Regenerate pass
-                </button>
-                {step < 4 ? (
-                  <button
-                    disabled={busy}
-                    className="primary"
-                    onClick={() => generate(step + 1)}
-                  >
-                    {passes[step]}
-                    <ArrowRight />
-                  </button>
-                ) : (
-                  <button
-                    disabled={busy}
-                    onClick={async () =>
-                      show(
-                        await api<string[]>("lint", "POST", JSON.parse(json)),
-                      )
-                    }
-                  >
-                    Lint card
-                  </button>
-                )}
-              </div>
-            )}
-            {step === 4 && warnings && (
-              <section className="panel stack">
-                {warnings.join(" · ") || "Lint passed"}
-                <button disabled={busy} onClick={render}>
-                  <Image />
-                  Preview portrait
-                </button>
-                {portrait ? (
-                  <img className="draftimg" src={portrait} />
-                ) : (
-                  <small>
-                    Saving without a preview creates a plain placeholder avatar.
-                  </small>
-                )}
-                <button disabled={busy} className="primary" onClick={commit}>
-                  <Save />
-                  Save card & PNG
+                  Send to playtest grader <ArrowRight />
                 </button>
               </section>
+            ) : (
+              <>
+                <section className="panel between routing">
+                  <Provider
+                    cfg={ctx.cfg}
+                    label={"Pass " + next + " provider"}
+                    value={provider(next)}
+                    onChange={(id) => choose({ ...overrides, [next]: id })}
+                  />
+                  <Execution cfg={ctx.cfg} result={last} />
+                </section>
+                {step <= 1 && (
+                  <section className="panel stack">
+                    <Wildcards
+                      seeds={seeds}
+                      setSeeds={setSeeds}
+                      locked={locked}
+                      setLocked={setLocked}
+                      busy={busy}
+                    />
+                    <label>
+                      Optional twist / guardrail
+                      <textarea
+                        rows={2}
+                        placeholder="A secret, a boundary or a surprising connection…"
+                        value={brief}
+                        onChange={(e) => setBrief(e.target.value)}
+                      />
+                    </label>
+                    {!step && (
+                      <button
+                        className="primary"
+                        disabled={
+                          busy ||
+                          Object.keys(seeds).length !== 6 ||
+                          Object.values(seeds).some((v) => !v.trim())
+                        }
+                        onClick={() => generate(1)}
+                      >
+                        <WandSparkles />
+                        Pitch three concepts
+                      </button>
+                    )}
+                  </section>
+                )}
+                {review && (
+                  <Refine
+                    ctx={ctx}
+                    card={review}
+                    initialProvider={provider(4)}
+                    close={() => refine(undefined)}
+                    apply={(card, meta) => {
+                      choose({ ...overrides, 4: meta.requestedProvider });
+                      update(pretty(card));
+                      track(meta);
+                      setStep(4);
+                      show(undefined);
+                      preview("");
+                      refine(undefined);
+                      ctx.dirty(true);
+                    }}
+                  />
+                )}
+                {step === 1 && (
+                  <section className="panel stack">
+                    {options.map((c, i) => (
+                      <button
+                        className={"pitch" + (i === selected ? " chosen" : "")}
+                        key={i}
+                        onClick={() => select(i)}
+                      >
+                        <strong>{c.name}</strong>
+                        <span>{c.pitch}</span>
+                      </button>
+                    ))}
+                    <div className="grid">
+                      {Object.keys(options[selected]).map((k) => {
+                        const val = String(options[selected][k] ?? "");
+                        const multiline = k === "pitch" || val.length > 60;
+                        return (
+                          <Input
+                            key={k}
+                            obj={options[selected]}
+                            k={k}
+                            rows={multiline ? 4 : undefined}
+                            wide={multiline}
+                            change={() => setOptions([...options])}
+                          />
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+                {step > 1 && (
+                  <section className="panel stack">
+                    <h3>{passes[step - 1]}</h3>
+                    <textarea
+                      className="json"
+                      aria-label="Editable draft"
+                      rows={20}
+                      value={json}
+                      onChange={(e) => {
+                        update(e.target.value);
+                        show(undefined);
+                        preview("");
+                      }}
+                    />
+                  </section>
+                )}
+                {step > 0 && (
+                  <div className="between">
+                    <button
+                      disabled={busy}
+                      onClick={() => generate(step)}
+                      title={"Pass " + step + " · " + provider(step)}
+                    >
+                      Regenerate pass
+                    </button>
+                    {step < 4 ? (
+                      <button
+                        disabled={busy}
+                        className="primary"
+                        onClick={() => generate(step + 1)}
+                      >
+                        {passes[step]}
+                        <ArrowRight />
+                      </button>
+                    ) : (
+                      <button
+                        disabled={busy}
+                        onClick={async () =>
+                          show(
+                            await api<string[]>("lint", "POST", JSON.parse(json)),
+                          )
+                        }
+                      >
+                        Lint card
+                      </button>
+                    )}
+                  </div>
+                )}
+                {step === 4 && warnings && (
+                  <section className="panel stack">
+                    {warnings.join(" · ") || "Lint passed"}
+                    <button disabled={busy} onClick={render}>
+                      <Image />
+                      Preview portrait
+                    </button>
+                    {portrait ? (
+                      <img className="draftimg" src={portrait} />
+                    ) : (
+                      <small>
+                        Saving without a preview creates a plain placeholder avatar.
+                      </small>
+                    )}
+                    <button disabled={busy} className="primary" onClick={commit}>
+                      <Save />
+                      Save card & PNG
+                    </button>
+                  </section>
+                )}
+                {busy && <progress />}
+              </>
             )}
-            {busy && <progress />}
           </>
         )}
       </main>

@@ -20,6 +20,12 @@ export type Context = {
   version: number;
   go: (p: number) => void;
   dirty: (d: boolean) => void;
+  drafterMode: "single" | "batch";
+  setDrafterMode: (mode: "single" | "batch") => void;
+  returnToBatch: boolean;
+  initialRunId: string;
+  openFromBatch: (page: number, character: string, runId?: string) => void;
+  backToBatch: () => void;
 };
 export const enc = encodeURIComponent;
 export const pretty = (v: unknown) => JSON.stringify(v, null, 2);

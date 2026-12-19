@@ -10,4 +10,5 @@ if __name__ == "__main__":
         factory=True,
         host=os.getenv("STUDIO_HOST", "127.0.0.1"),
         port=int(os.getenv("STUDIO_PORT", "8787")),
+        timeout_graceful_shutdown=2,
     )

@@ -1,16 +1,22 @@
 import json
+import random
+import time
 from copy import deepcopy
+from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import cards, llm
+from . import cards, comfy, concepts as concept_pools, llm
+from .config import LOCK, atomic, local_prompts
 from .services import llm_provider
 
 
 class Draft(BaseModel):
     brief: str = ""
     seeds: dict[str, str] = {}
+    pinned_dimensions: list[str] = []
     custom_twist: str = ""
     provider_id: str | None = None
     generate_tier_actions: bool = True
@@ -145,18 +151,57 @@ class Refinement(BaseModel):
     deep_lore: cards.LoreEntry | None = None
 
 
+PASS_4_SYSTEM_PROMPT = """You are refining a SillyTavern v2 character card for immersive, high-craft roleplay between two characters ({{char}} and {{user}}).
+
+The input draft (`previous`) is an initial structural pass. Your job is to SUBSTANTIVELY ELEVATE only the fields requested in the JSON schema into a vivid, distinctive, high-tension character card while preserving the character's core identity, appearance, setting, and voice.
+
+CORE RULES:
+1. High-Craft Register: Avoid generic filler, clichés, or vague placeholders. Write concrete, sensory, character-specific prose suited to {{char}}'s personality and the user's `local_direction_note`.
+2. Two-Gear Pacing: Opening turns (`first_mes`, `alternate_greetings`, `tier_1`-`tier_3`) MUST build sharp banter, personality, tension, and rapport without rushing ahead on turn 1. Once the escalation threshold snaps (`tier_4`-`tier_7` and `takeover_style`), hesitation and permission-seeking drop away—{{char}} takes decisive, proactive initiative.
+3. Zero Meta Leakage: NEVER mention tier names (Cool, Warm, Simmer, Ignite, Blaze, Scorch, Inferno), point numbers, or game mechanics inside any prose, greeting, unlock behavior, or action.
+4. Weight Active Taste Rules & Direction: Prioritize the user's `local_direction_note` and any `taste_rules` heavily across every refined field.
+
+FIELD BLUEPRINT (apply to every field present in the schema):
+- `tier_actions`: Write 4 vivid, concrete, character-specific actions for EACH of `tier_1` through `tier_7` progressing steadily from grounded opening banter (`tier_1`) -> warmer rapport (`tier_2`) -> high-voltage pre-threshold tension (`tier_3`) -> decisive threshold takeover (`tier_4`) -> deepening intensity (`tier_5`-`tier_6`) -> peak climactic commitment (`tier_7`).
+- `wardrobe_profile`: 3-4 distinctive, character-authentic `outfits` (`top`, `bottom`, `footwear`, `vibe`) with specific fabrics/cuts/colors, plus 3 matching underlayer sets (`bra`, `panties`).
+- `story_arc`: Exactly 4 acts progressing from (1) charged arrival/hook -> (2) escalating tension & turning point -> (3) decisive threshold payoff -> (4) resonant resolution & momentum.
+- `takeover_style`: A vivid, assertive paragraph specifying exactly how {{char}} seizes initiative the instant the threshold crosses—with zero hesitation or permission-seeking.
+- `likes_triggers` (3-4) & `dislikes_triggers` (3-4): Specific psychological, conversational, and dynamic turn-ons and turn-offs.
+- `unlock_behaviors` (7): Seven progressively stronger behavioral directives matching `tier_1`-`tier_7` (no tier names or points).
+- `description`: Substantively elevate into a full, structured SillyTavern character sheet with clear sections: Intro Summary, `APPEARANCE`, `PERSONALITY`, `BACKGROUND`, `PACING & DYNAMICS`, `THRESHOLD & TAKEOVER`, `SETUP`, `FORMAT` (3rd person present tense, "..." speech, *...* actions, '...' inner thoughts, 180-320 words, never write {{user}}'s dialogue, enticer endings), and `VOICE (example)`.
+- `first_mes` & `alternate_greetings` (2): Rich, atmospheric 3rd-person present-tense openings with sensory setting details, wardrobe cues, '...' inner thoughts, and `{{pick::option1::option2}}` macros preserved in both alternate greetings.
+- `deep_lore`: One rich, keyword-triggered lorebook entry with 5-8 natural trigger `keys` detailing hidden motivations, private habits, tells, or signature props."""
+
+
+def pass4_system_prompt(mock: bool = False) -> str:
+    if not mock:
+        override = local_prompts().get("pass4_system_prompt")
+        if isinstance(override, str) and override.strip():
+            return override.strip()
+    return PASS_4_SYSTEM_PROMPT
+
+
 def refinement_sample(request, data):
     out = {}
     if request.generate_tier_actions:
         out["tier_actions"] = {
-            f"tier_{i}": [f"Point out clue {i} on the map"] for i in range(1, 8)
+            f"tier_{i}": [
+                f"Point out clue {i}.{j} on the map" for j in range(1, 5)
+            ]
+            for i in range(1, 8)
         }
     if request.generate_wardrobe_and_arc:
         out["wardrobe_profile"] = dict(
             outfits=[
-                dict(top="Jacket", bottom="Jeans", footwear="Boots", vibe="Travel")
+                dict(top="Jacket", bottom="Jeans", footwear="Boots", vibe="Travel"),
+                dict(top="Blouse", bottom="Skirt", footwear="Heels", vibe="Evening"),
+                dict(top="Sweater", bottom="Leggings", footwear="Flats", vibe="Lounge"),
             ],
-            lingerie=[dict(bra="Cotton", panties="Cotton")],
+            lingerie=[
+                dict(bra="Black lace balconette", panties="Matching lace thong"),
+                dict(bra="Sheer mesh bralette", panties="Sheer mesh bikini"),
+                dict(bra="Strappy satin bra", panties="Satin G-string"),
+            ],
         )
         out["story_arc"] = [
             dict(act=i, title=t, goal="Find the next landmark")
@@ -165,8 +210,16 @@ def refinement_sample(request, data):
     if request.sharpen_takeover_and_pacing:
         out.update(
             takeover_style="Take the lead with one purposeful gesture and a precise observation.",
-            likes_triggers=["Patient observation"],
-            dislikes_triggers=["Dismissive interruptions"],
+            likes_triggers=[
+                "Patient observation",
+                "Witty composure",
+                "Unflinching candor",
+            ],
+            dislikes_triggers=[
+                "Dismissive interruptions",
+                "Awkward hesitation",
+                "Cliché flattery",
+            ],
             unlock_behaviors=[
                 "Study the room",
                 "Share a clue",
@@ -238,10 +291,20 @@ def diff(card, patch):
     return changes
 
 
-def validate(index, result, existing):
+def validate(index, result, existing, pinned_dimensions=()):
     if index == 1:
         pitches = [Pitch.model_validate(c, strict=True) for c in result["concepts"]]
+        pinned = set(pinned_dimensions or ())
+        skip = set()
+        if "visual_palette" in pinned:
+            skip.update({"hair", "eyes"})
+        if pinned.intersection(
+            {"occupation_context", "personality_contrast", "core_motivation"}
+        ):
+            skip.add("archetype")
         for k in ("name", "hair", "eyes", "archetype"):
+            if k in skip:
+                continue
             values = {getattr(c, k).strip().casefold() for c in pitches}
             if len(values) != 3 or values.intersection(
                 c[k].casefold() for c in existing
@@ -331,15 +394,38 @@ async def step(ws, cfg, index, request):
         exact(["alternate_greetings"], 2)
         exact(["character_book", "entries"], 5)
     else:
-        for key, count in [("story_arc", 4), ("unlock_behaviors", 7)]:
+        for key, count in [
+            ("story_arc", 4),
+            ("unlock_behaviors", 7),
+            ("alternate_greetings", 2),
+        ]:
             if key in example:
                 exact([key], count)
+        if "tier_actions" in example:
+            for tier_key in example["tier_actions"]:
+                contract["properties"]["tier_actions"]["properties"][tier_key].update(
+                    minItems=4, maxItems=5
+                )
+        if "wardrobe_profile" in example:
+            wp = contract["properties"]["wardrobe_profile"]["properties"]
+            wp["outfits"].update(minItems=3, maxItems=4)
+            wp["lingerie"].update(minItems=3, maxItems=4)
+        for key in ("likes_triggers", "dislikes_triggers"):
+            if key in example:
+                contract["properties"][key].update(minItems=3, maxItems=4)
+    pass1_task = (
+        "Fuse the wildcard traits and optional twist into three distinct adult character pitches. "
+        "Honor all pinned seed traits even if pitches share them (e.g. hair, age, setting), "
+        "always use three unique names not in the existing roster, and vary all unpinned traits."
+        if request.pinned_dimensions
+        else "Fuse the wildcard traits and optional twist into three distinct adult character pitches. Honor locks and avoid roster names, hair, eyes and archetypes."
+    )
     task = [
         "",
-        "Fuse the wildcard traits and optional twist into three distinct adult character pitches. Honor locks and avoid roster names, hair, eyes and archetypes.",
+        pass1_task,
         "Build profiles. Explicit ethnicity, stable body signature, outfits, triggers. Use the provided milestone labels and ids.",
         "Write distinctive prose with {{pick::one::two}} variations in both alternative openings. Include five keyword lore entries covering locations, props and NPCs.",
-        "Refine only the fields specified by the schema. Follow the local direction note and weight the active taste rules. Preserve identity, distinctive voice, greeting macros and story continuity. Use specific actions and seven progressively stronger pacing beats. Deep lore is one new entry.",
+        PASS_4_SYSTEM_PROMPT if ws.mock else pass4_system_prompt(ws.mock),
     ][index]
     prompt = json.dumps(context, ensure_ascii=False)
 
@@ -349,7 +435,7 @@ async def step(ws, cfg, index, request):
             if ws.mock
             else await llm_provider.complete_json(provider, task, prompt, contract)
         )
-        validate(index, result, existing)
+        validate(index, result, existing, request.pinned_dimensions)
         return result
 
     result, meta = await llm_provider.routed(cfg, provider_id, execute)
@@ -373,3 +459,459 @@ async def step(ws, cfg, index, request):
         data.update(result)
     cards.Card.model_validate(card)
     return dict(card=cards.canonical(card), **meta)
+
+
+PASS_4_PRESETS = [
+    dict(
+        id="deep_overhaul",
+        label="Deep Character Overhaul",
+        text=(
+            "Elevate this initial draft into a vivid, high-craft character card with distinct voice, "
+            "sensory atmosphere, rich wardrobe, sharp two-gear pacing, and a detailed lorebook entry."
+        ),
+    ),
+    dict(
+        id="bold_unfiltered",
+        label="Bold & Unfiltered",
+        text=(
+            "Make her candid, witty, and unapologetically direct with zero clichés—sharp banter, "
+            "high energy, and fearless momentum once the threshold turns."
+        ),
+    ),
+    dict(
+        id="slow_burn_assertive",
+        label="Slow-Burn Assertive",
+        text=(
+            "Sharpen the opening banter into witty, high-voltage psychological tension, then flip decisively "
+            "into commanding, proactive initiative with zero hesitation once she decides to act."
+        ),
+    ),
+    dict(
+        id="playful_power",
+        label="Playful / Power-Dynamic",
+        text=(
+            "Lean into teasing banter, playful defiance, and push-pull power dynamics—challenging {{user}} "
+            "until she either takes charge or dares them to match her intensity."
+        ),
+    ),
+    dict(
+        id="unconventional_stakes",
+        label="Unconventional / High-Stakes",
+        text=(
+            "Amplify unconventional motivations, high-stakes tension, and bold risk-taking—layered motives, "
+            "unpredictable turns, and decisive upper-tier escalation."
+        ),
+    ),
+]
+
+
+def pass4_presets(mock: bool = False) -> list[dict]:
+    if not mock:
+        override = local_prompts().get("pass4_presets")
+        if (
+            isinstance(override, list)
+            and override
+            and all(
+                isinstance(p, dict) and p.get("id") and p.get("label") and p.get("text")
+                for p in override
+            )
+        ):
+            return override
+    return PASS_4_PRESETS
+
+
+class BatchRequest(BaseModel):
+    count: int = Field(default=3, ge=1, le=20)
+    locked: dict[str, str] = {}
+    pins: dict[str, list[str]] = {}
+    custom_twist: str = ""
+    preset_ids: list[str] | None = None
+    chip_mode: Literal["all", "base_plus_random"] = "base_plus_random"
+    custom_note: str = ""
+    use_taste_rules: bool = True
+    pass_1_3_provider_id: str | None = None
+    pass_4_provider_id: str | None = None
+    run_portrait: bool = True
+    run_grader: bool = True
+    grader_turns: int = Field(default=8, ge=1, le=24)
+    grader_persona: str = (
+        "Be witty and patient. Notice details. Give the character space."
+    )
+
+
+def normalize_batch_pins(request: BatchRequest) -> dict[str, list[str]]:
+    merged: dict[str, list[str]] = {}
+    valid_dims = set(concept_pools.Pools.model_fields.keys())
+    for dim, val in (request.locked or {}).items():
+        if dim in valid_dims and val and val.strip():
+            merged.setdefault(dim, []).append(val.strip())
+    for dim, vals in (request.pins or {}).items():
+        if dim not in valid_dims:
+            continue
+        cleaned = [v.strip() for v in vals if isinstance(v, str) and v.strip()]
+        if cleaned:
+            merged[dim] = cleaned
+    return merged
+
+
+def apply_changes(card: dict, changes: list[dict]) -> dict:
+    updated = deepcopy(card)
+    for change in changes:
+        parts = change["path"].split(".")
+        target = updated
+        for part in parts[:-1]:
+            if isinstance(target, list):
+                target = target[int(part)]
+            else:
+                target = target.setdefault(part, {})
+        last = parts[-1]
+        if isinstance(target, list):
+            target[int(last)] = deepcopy(change["after"])
+        else:
+            target[last] = deepcopy(change["after"])
+    return updated
+
+
+def choose_batch_directives(
+    preset_ids: list[str],
+    chip_mode: str,
+    custom_note: str,
+    index: int,
+    flavor_order: list[str],
+    presets: list[dict] | None = None,
+) -> tuple[str, list[str]]:
+    catalog = presets if presets is not None else PASS_4_PRESETS
+    pmap = {p["id"]: p for p in catalog}
+    valid = [pid for pid in preset_ids if pid in pmap]
+    if not valid:
+        return custom_note.strip(), []
+    if chip_mode == "all":
+        chosen = valid
+    else:
+        base = valid[0]
+        extras = [pid for pid in flavor_order if pid != base and pid in valid]
+        chosen = [base]
+        if extras:
+            chosen.append(extras[index % len(extras)])
+    parts = [pmap[pid]["text"] for pid in chosen]
+    if custom_note.strip():
+        parts.append(custom_note.strip())
+    return "\n".join(parts), [pmap[pid]["label"] for pid in chosen]
+
+
+def commit_card(cfg, card: dict, raw_portrait: bytes | None) -> dict:
+    data = cards.canonical(deepcopy(card))
+    key = data["data"]["name"]
+    with LOCK:
+        dest = cards.avatar(cfg, data)
+        if dest.exists() or cards.child(cfg.cards_dir, key + ".json").exists():
+            raise HTTPException(409, f"Character '{key}' already exists")
+        if raw_portrait is None:
+            from io import BytesIO
+            from PIL import Image
+
+            buf = BytesIO()
+            Image.new("RGB", (896, 1152), "#222632").save(buf, "PNG")
+            raw_portrait = buf.getvalue()
+        png = cards.embed(raw_portrait, data)
+        cards.save(cfg, key, data, True)
+        try:
+            atomic(dest, png)
+        except Exception:
+            cards.child(cfg.cards_dir, key + ".json").unlink(missing_ok=True)
+            raise
+    return data
+
+
+def _is_unused_name(cfg, name: str) -> bool:
+    try:
+        safe_name = cards.safe(name)
+    except HTTPException:
+        return False
+    if cards.child(cfg.cards_dir, safe_name + ".json").exists():
+        return False
+    if cards.child(cfg.st_chars_dir, safe_name + ".png").exists():
+        return False
+    return True
+
+
+def _persist_batch(ws, job_id: str, payload: dict):
+    atomic(ws.data / "batch_latest.json", dict(job_id=job_id, **payload))
+
+
+def latest_batch(ws) -> dict | None:
+    path = ws.data / "batch_latest.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def batch_total_steps(request: BatchRequest) -> int:
+    per_char = 4 + (1 if request.run_portrait else 0) + (
+        request.grader_turns + 1 if request.run_grader else 0
+    )
+    return request.count * per_char
+
+
+async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
+    per_char = batch_total_steps(request) // request.count
+    items: list[dict] = []
+    job["items"] = items
+    prev_seeds: dict[str, str] = {}
+    catalog = pass4_presets(ws.mock)
+    pmap = {p["id"]: p for p in catalog}
+    active_ids = (
+        [pid for pid in request.preset_ids if pid in pmap]
+        if request.preset_ids is not None
+        else [p["id"] for p in catalog]
+    )
+    base_id = active_ids[0] if active_ids else ""
+    flavor_pool = [pid for pid in active_ids if pid != base_id]
+    random.shuffle(flavor_pool)
+    pin_pools = normalize_batch_pins(request)
+    pin_orders: dict[str, list[str]] = {}
+    for dim, vals in pin_pools.items():
+        order = list(vals)
+        random.shuffle(order)
+        pin_orders[dim] = order
+    pinned_dims = list(pin_orders.keys())
+    started = datetime.now(timezone.utc).isoformat()
+    cancelled = False
+
+    def save_snapshot(status_str="running"):
+        _persist_batch(
+            ws,
+            job["job_id"],
+            dict(
+                status=status_str,
+                started=started,
+                updated=datetime.now(timezone.utc).isoformat(),
+                requested=request.count,
+                cancelled=cancelled,
+                items=items,
+            ),
+        )
+
+    save_snapshot("running")
+    for idx in range(request.count):
+        if job.get("cancel"):
+            cancelled = True
+            job["logs"].append(f"Batch stopped by user after {idx}/{request.count} characters")
+            break
+
+        char_start_step = idx * per_char
+        char_t0 = time.perf_counter()
+        label_prefix = f"[{idx + 1}/{request.count}]"
+        char_name = ""
+        chip_labels: list[str] = []
+        try:
+            # Roll fresh wildcard seeds; for any dimension with pins, cycle evenly across the pinned choices
+            char_locked = {
+                dim: order[idx % len(order)] for dim, order in pin_orders.items()
+            }
+            roll_res = concept_pools.roll(
+                ws,
+                concept_pools.Roll(
+                    locked=char_locked,
+                    previous=prev_seeds,
+                    count=1,
+                ),
+            )
+            seeds = roll_res["rolls"][0]["seeds"]
+            prev_seeds = seeds
+            job["logs"].append(f"{label_prefix} Pass 1: pitching concepts…")
+
+            # Pass 1 — retry once if all 3 pitched names somehow collide on disk
+            chosen_concept = None
+            for _attempt in range(2):
+                p1 = await step(
+                    ws,
+                    cfg,
+                    1,
+                    Draft(
+                        seeds=seeds,
+                        pinned_dimensions=pinned_dims,
+                        custom_twist=request.custom_twist,
+                        provider_id=request.pass_1_3_provider_id,
+                    ),
+                )
+                candidates = [
+                    c for c in p1["concepts"] if _is_unused_name(cfg, c["name"])
+                ]
+                if candidates:
+                    chosen_concept = random.choice(candidates)
+                    break
+            if not chosen_concept:
+                raise ValueError("All pitched character names already exist in roster")
+
+            char_name = chosen_concept["name"]
+            job["current"] = char_start_step + 1
+            job["logs"].append(f"{label_prefix} {char_name} · Pass 2: profiles…")
+
+            # Pass 2 — Visual & Escalation profiles
+            p2 = await step(
+                ws,
+                cfg,
+                2,
+                Draft(
+                    seeds=seeds,
+                    custom_twist=request.custom_twist,
+                    concept=chosen_concept,
+                    provider_id=request.pass_1_3_provider_id,
+                ),
+            )
+            card = p2["card"]
+            job["current"] = char_start_step + 2
+            job["logs"].append(f"{label_prefix} {char_name} · Pass 3: prose & openings…")
+
+            # Pass 3 — Prose, Greetings & Lorebook
+            p3 = await step(
+                ws,
+                cfg,
+                3,
+                Draft(
+                    seeds=seeds,
+                    custom_twist=request.custom_twist,
+                    concept=chosen_concept,
+                    card=card,
+                    provider_id=request.pass_1_3_provider_id,
+                ),
+            )
+            card = p3["card"]
+            job["current"] = char_start_step + 3
+
+            # Pass 4 — Gemma Deep Refinement with selected chip directives
+            direction_note, chip_labels = choose_batch_directives(
+                active_ids,
+                request.chip_mode,
+                request.custom_note,
+                idx,
+                flavor_pool,
+                catalog,
+            )
+            job["logs"].append(
+                f"{label_prefix} {char_name} · Pass 4: deep refinement ({', '.join(chip_labels) or 'custom'})…"
+            )
+            p4 = await step(
+                ws,
+                cfg,
+                4,
+                Draft(
+                    card=card,
+                    provider_id=request.pass_4_provider_id,
+                    local_direction_note=direction_note,
+                    use_taste_rules=request.use_taste_rules,
+                ),
+            )
+            card = apply_changes(card, p4["proposed_changes"])
+            # Ensure avatar filename matches character name cleanly
+            card["data"]["name"] = char_name
+            cards.visual(card)["avatar_file"] = char_name + ".png"
+            job["current"] = char_start_step + 4
+
+            # Portrait generation + commit card & PNG to roster
+            raw_portrait = None
+            if request.run_portrait:
+                job["logs"].append(f"{label_prefix} {char_name} · generating portrait…")
+                raw_portrait = await comfy.render(
+                    cfg,
+                    ws.mock,
+                    char_name,
+                    "portrait",
+                    comfy.portrait_prompt(card),
+                    random.randrange(2**48),
+                    comfy.Render(),
+                    None,
+                    face_hint=cards.visual(card).get("core_visual", ""),
+                )
+                job["current"] = char_start_step + 5
+
+            saved_card = commit_card(cfg, card, raw_portrait)
+            lint_warnings = cards.lint(cfg, saved_card)
+
+            # Playtest & score evaluation
+            overall = None
+            scores = None
+            run_id = None
+            if request.run_grader:
+                job["logs"].append(
+                    f"{label_prefix} {char_name} · playtesting & grading ({request.grader_turns} turns)…"
+                )
+                run_id = await llm.grade(
+                    ws,
+                    cfg,
+                    char_name,
+                    llm.Scenario(
+                        characters=[char_name],
+                        persona=request.grader_persona,
+                        turns=request.grader_turns,
+                        greeting=0,
+                    ),
+                    job,
+                )
+                report = json.loads(
+                    cards.child(ws.data / "grader_runs", cards.safe(run_id) + ".json").read_bytes()
+                )
+                overall = report["overall"]
+                scores = report["scores"]
+
+            job["current"] = (idx + 1) * per_char
+            elapsed_sec = round(time.perf_counter() - char_t0, 1)
+            entry = dict(
+                status="completed",
+                name=char_name,
+                archetype=chosen_concept.get("archetype", ""),
+                pitch=chosen_concept.get("pitch", ""),
+                chips=chip_labels,
+                seeds=seeds,
+                overall=overall,
+                scores=scores,
+                run_id=run_id,
+                lint=len(lint_warnings),
+                elapsed_sec=elapsed_sec,
+                error=None,
+            )
+            items.append(entry)
+            score_txt = f"score {overall}" if overall is not None else "ungraded"
+            job["logs"].append(
+                f"{label_prefix} {char_name} · done ({score_txt}, {elapsed_sec}s)"
+            )
+            save_snapshot("running")
+        except Exception as exc:
+            elapsed_sec = round(time.perf_counter() - char_t0, 1)
+            err = str(exc)[:400] or type(exc).__name__
+            items.append(
+                dict(
+                    status="failed",
+                    name=char_name or f"Character #{idx + 1}",
+                    archetype="",
+                    pitch="",
+                    chips=chip_labels,
+                    seeds={},
+                    overall=None,
+                    scores=None,
+                    run_id=None,
+                    lint=0,
+                    elapsed_sec=elapsed_sec,
+                    error=err,
+                )
+            )
+            job["current"] = (idx + 1) * per_char
+            job["logs"].append(
+                f"{label_prefix} {char_name or 'Character'} · failed: {err}"
+            )
+            save_snapshot("running")
+
+    summary = dict(
+        status="cancelled" if cancelled else "completed",
+        started=started,
+        updated=datetime.now(timezone.utc).isoformat(),
+        requested=request.count,
+        cancelled=cancelled,
+        items=items,
+    )
+    _persist_batch(ws, job["job_id"], summary)
+    return summary

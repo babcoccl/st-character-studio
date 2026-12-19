@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Refine } from "./Refine";
-import { WandSparkles } from "lucide-react";
+import { WandSparkles, ArrowLeft } from "lucide-react";
 import {
   Plus,
   Copy,
@@ -289,6 +289,12 @@ export default function Editor({ ctx }: { ctx: Context }) {
                 <h1>{v.full_name || ctx.name}</h1>
               </div>
               <div className="row">
+                {ctx.returnToBatch && (
+                  <button className="chosen" onClick={ctx.backToBatch}>
+                    <ArrowLeft />
+                    Back to Batch factory
+                  </button>
+                )}
                 <button onClick={() => refine(true)}>
                   <WandSparkles />
                   Local Gemma-4 Refine

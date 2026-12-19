@@ -24,7 +24,10 @@ const labels = ["Roster", "Datasets", "Grader", "Drafter", "Settings"];
 function App() {
   const [page, setPage] = useState(0),
     [name, setName] = useState(""),
-    [dirty, setDirty] = useState(false);
+    [dirty, setDirty] = useState(false),
+    [drafterMode, setDrafterMode] = useState<"single" | "batch">("single"),
+    [returnToBatch, setReturnToBatch] = useState(false),
+    [initialRunId, setInitialRunId] = useState("");
   const [people, setPeople] = useState<Person[]>([]),
     [cfg, setCfg] = useState<Row>(),
     [health, setHealth] = useState<Row>(),
@@ -85,11 +88,30 @@ function App() {
   function go(i: number) {
     if (page !== i && leave()) {
       setNotice(undefined);
+      setReturnToBatch(false);
+      setInitialRunId("");
       setPage(i);
     }
   }
   function select(n: string) {
     if (name !== n && leave()) setName(n);
+  }
+  function openFromBatch(targetPage: number, character: string, runId = "") {
+    if (!leave()) return;
+    setNotice(undefined);
+    setDrafterMode("batch");
+    setReturnToBatch(true);
+    setInitialRunId(runId);
+    setName(character);
+    setPage(targetPage);
+  }
+  function backToBatch() {
+    if (!leave()) return;
+    setNotice(undefined);
+    setDrafterMode("batch");
+    setReturnToBatch(false);
+    setInitialRunId("");
+    setPage(3);
   }
   const View = pages[page];
   const ctx: Context | undefined =
@@ -105,6 +127,12 @@ function App() {
           version,
           go,
           dirty: setDirty,
+          drafterMode,
+          setDrafterMode,
+          returnToBatch,
+          initialRunId,
+          openFromBatch,
+          backToBatch,
         }
       : undefined;
   return (

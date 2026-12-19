@@ -8,12 +8,18 @@ export function Wildcards({
   seeds,
   setSeeds,
   busy,
+  locked: extLocked,
+  setLocked: extSetLocked,
 }: {
   seeds: Seeds;
   setSeeds: (seeds: Seeds) => void;
   busy: boolean;
+  locked?: Record<string, boolean>;
+  setLocked?: (locked: Record<string, boolean>) => void;
 }) {
-  const [locked, pin] = useState<Record<string, boolean>>({});
+  const [innerLocked, innerPin] = useState<Record<string, boolean>>({});
+  const locked = extLocked ?? innerLocked;
+  const pin = extSetLocked ?? innerPin;
   const [result, show] = useState<Row>();
   const [rolling, wait] = useState(false);
   const keys = Object.keys(dimensions);

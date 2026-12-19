@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, X, WandSparkles } from "lucide-react";
-import { Context, Row, Provider, api, pretty, enc, title } from "./ui";
+import { Context, Row, Provider, api, pretty, enc, title, useLoad } from "./ui";
 
 export type Change = { path: string; before: unknown; after: unknown };
 export function applyChanges(card: Row, changes: Change[]) {
@@ -40,6 +40,34 @@ const sections = {
   add_deep_flavor_lorebook: "Deep lorebook entry",
   use_taste_rules: "Apply active taste rules",
 };
+export type Preset = { id: string; label: string; text: string };
+export const presets: Preset[] = [
+  {
+    id: "deep_overhaul",
+    label: "Deep Character Overhaul",
+    text: "Elevate this initial draft into a vivid, high-craft character card with distinct voice, sensory atmosphere, rich wardrobe, sharp two-gear pacing, and a detailed lorebook entry.",
+  },
+  {
+    id: "bold_unfiltered",
+    label: "Bold & Unfiltered",
+    text: "Make her candid, witty, and unapologetically direct with zero clichés—sharp banter, high energy, and fearless momentum once the threshold turns.",
+  },
+  {
+    id: "slow_burn_assertive",
+    label: "Slow-Burn Assertive",
+    text: "Sharpen the opening banter into witty, high-voltage psychological tension, then flip decisively into commanding, proactive initiative with zero hesitation once she decides to act.",
+  },
+  {
+    id: "playful_power",
+    label: "Playful / Power-Dynamic",
+    text: "Lean into teasing banter, playful defiance, and push-pull power dynamics—challenging {{user}} until she either takes charge or dares them to match her intensity.",
+  },
+  {
+    id: "unconventional_stakes",
+    label: "Unconventional / High-Stakes",
+    text: "Amplify unconventional motivations, high-stakes tension, and bold risk-taking—layered motives, unpredictable turns, and decisive upper-tier escalation.",
+  },
+];
 function display(value: unknown) {
   return typeof value === "string" ? value || "—" : pretty(value);
 }
@@ -65,6 +93,7 @@ export function Refine({
   close: () => void;
   apply: (card: Row, meta: Row) => void;
 }) {
+  const activePresets = useLoad<Preset[]>("drafter/presets") || presets;
   const [provider, choose] = useState(
     initialProvider || ctx.cfg.routing.drafter_pass_4_provider_id,
   );
@@ -136,13 +165,34 @@ export function Refine({
             </label>
           ))}
         </div>
+        <div className="stack presets">
+          <small>Quick direction presets (click to fill or append)</small>
+          <div className="row wrap">
+            {activePresets.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  write((cur) =>
+                    cur.trim() && !cur.includes(p.text)
+                      ? cur.trim() + "\n" + p.text
+                      : p.text,
+                  )
+                }
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <label>
           Local direction note
           <textarea
             value={note}
             disabled={busy}
-            rows={3}
-            placeholder="Keep the banter blunt and playful…"
+            rows={4}
+            placeholder="Describe specific dynamic, tone, pacing flavor, or click a preset above…"
             onChange={(e) => write(e.target.value)}
           />
         </label>

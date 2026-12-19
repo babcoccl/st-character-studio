@@ -88,6 +88,13 @@ def create_app(workspace=None):
             raise HTTPException(404, "Unknown job")
         return jobs[uid]
 
+    @app.post("/api/jobs/{uid}/cancel")
+    def cancel_job(uid: str):
+        if uid not in jobs:
+            raise HTTPException(404, "Unknown job")
+        jobs[uid]["cancel"] = True
+        return dict(job_id=uid, cancel=True)
+
     @app.get("/api/system/config")
     def config():
         return ws.public()
@@ -176,6 +183,26 @@ def create_app(workspace=None):
     @app.put("/api/characters/{key}")
     def put(key: str, card: cards.Card):
         return cards.save(ws.cfg, key, card.model_dump(exclude_unset=True))
+
+    @app.delete("/api/characters/{key}")
+    def delete_character(key: str):
+        cfg = ws.cfg
+        with LOCK:
+            saved = cards.read(cfg, key)
+            avatar_path = cards.avatar(cfg, saved)
+            json_path = cards.child(cfg.cards_dir, key + ".json")
+            json_path.unlink(missing_ok=True)
+            avatar_path.unlink(missing_ok=True)
+            latest = draft.latest_batch(ws)
+            if latest and isinstance(latest.get("items"), list):
+                changed = False
+                for item in latest["items"]:
+                    if item.get("name") == key and not item.get("deleted"):
+                        item["deleted"] = True
+                        changed = True
+                if changed:
+                    atomic(ws.data / "batch_latest.json", latest)
+        return dict(deleted=key)
 
     @app.post("/api/characters/{key}/sync-png")
     def sync(key: str):
@@ -284,6 +311,10 @@ def create_app(workspace=None):
             cards.child(ws.data / "grader_runs", cards.safe(uid) + ".json").read_bytes()
         )
 
+    @app.post("/api/grader/runs/{uid}/tweak")
+    async def tweak(uid: str, request: llm.TweakRequest):
+        return await llm.tweak_from_report(ws, ws.cfg, uid, request)
+
     @app.post("/api/system/providers/{provider_id}/test")
     async def test_provider(provider_id: str):
         return await smoke_test(ws.cfg.provider(provider_id), ws.mock)
@@ -315,19 +346,47 @@ def create_app(workspace=None):
             raise HTTPException(404, "Invalid pass")
         return await draft.step(ws, ws.cfg, index, request)
 
+    @app.get("/api/drafter/presets")
+    def drafter_presets():
+        return draft.pass4_presets(ws.mock)
+
+    @app.post("/api/drafter/batch")
+    async def batch_start(request: draft.BatchRequest):
+        cfg = ws.cfg
+        return start(
+            "drafter:batch",
+            draft.batch_total_steps(request),
+            lambda j: draft.batch_generate(ws, cfg, request, j),
+        )
+
+    @app.get("/api/drafter/batch/latest")
+    def batch_latest():
+        active = next(
+            (
+                j
+                for j in jobs.values()
+                if j["resource"] == "drafter:batch"
+                and j["status"] in ("pending", "running")
+            ),
+            None,
+        )
+        return dict(active_job=active, latest=draft.latest_batch(ws))
+
     @app.post("/api/drafter/portrait")
     async def preview_avatar(card: cards.Card):
         data = card.model_dump()
         key = data["data"]["name"]
+        v = cards.visual(data)
         raw = await comfy.render(
             ws.cfg,
             ws.mock,
             key,
             "portrait",
-            cards.visual(data)["core_visual"] + ", editorial portrait",
+            comfy.portrait_prompt(data),
             random.randrange(2**48),
             comfy.Render(),
             None,
+            face_hint=v.get("core_visual", ""),
         )
         atomic(cards.child(ws.data / "drafts", cards.safe(key) + ".png"), raw)
         return Response(raw, media_type="image/png")

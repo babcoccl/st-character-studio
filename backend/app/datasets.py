@@ -232,15 +232,49 @@ async def generate(ws, cfg, key, stage, options, job):
         file = picture(path, stem + ".png")
         previous = file.stat().st_mtime_ns if file.exists() else None
         pose = {
-            "portrait": "editorial headshot",
-            "stage1": ["portrait", "three-quarter view", "full body"][index % 3],
-            "stage2": ["full body", "three-quarter view"][index % 2],
+            "portrait": "85mm chest-up editorial portrait",
+            "stage1": [
+                "85mm chest-up portrait looking toward camera with a soft closed-lip smile",
+                "50mm waist-up three-quarter shot standing relaxed",
+                "35mm full-body head-to-toe standing shot showing full figure",
+            ][index % 3],
+            "stage2": [
+                "35mm full-body head-to-toe standing shot showing full figure",
+                "50mm three-quarter body shot",
+            ][index % 2],
         }[stage]
-        caption = f"{v['trigger_word']}, {pose}, {outfits[index % len(outfits)]}"
-        text = f"{caption}, {v['core_visual']}, {v['body_signature']}, natural light, realistic photography"
+        outfit = outfits[index % len(outfits)]
+        caption = f"Editorial photograph of {v['trigger_word']}, {pose}, {v['core_visual']}, wearing {outfit}."
+        if stage == "portrait":
+            text = comfy.portrait_prompt(card)
+            width, height = 896, 1152
+        elif stage == "stage2":
+            text = (
+                f"Editorial cinema photograph, {pose} of {v['trigger_word']}, {v['core_visual']}, "
+                f"{v['body_signature']}, wearing {outfit}, flattering warm interior lighting, "
+                f"{comfy.EDITORIAL_BEAUTY_SUFFIX}"
+            )
+            width, height = (832, 1216) if "full-body" in pose else (896, 1152)
+        else:
+            text = (
+                f"Editorial cinema photograph, {pose} of a {v['core_visual']}, "
+                f"{v['body_signature']}, wearing {outfit}, soft warm natural daylight, "
+                f"{comfy.EDITORIAL_BEAUTY_SUFFIX}"
+            )
+            width, height = (832, 1216) if "full-body" in pose else (896, 1152)
         job["logs"].append(f"{key} / {pose} / seed {seed + n}")
         raw = await comfy.render(
-            cfg, ws.mock, key, stage, text, seed + n, options, cards.avatar(cfg, card)
+            cfg,
+            ws.mock,
+            key,
+            stage,
+            text,
+            seed + n,
+            options,
+            cards.avatar(cfg, card),
+            face_hint=v.get("core_visual", ""),
+            width=width,
+            height=height,
         )
         with LOCK:
             if stage == "portrait":

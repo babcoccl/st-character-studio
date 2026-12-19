@@ -56,6 +56,18 @@ def public_url(value: str) -> str:
     return url._replace(netloc=url.netloc.rsplit("@", 1)[1]).geturl()
 
 
+def local_prompts() -> dict:
+    """Load optional gitignored local prompt overrides from prompts.local.json."""
+    path = ROOT / "prompts.local.json"
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_bytes())
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 class LLMProviderConfig(BaseModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
     name: str = Field(min_length=1)
@@ -100,7 +112,17 @@ def creative_cli():
         provider_type="cli_command",
         executable="devin",
         timeout_sec=180,
-        args=["--model", "astra-6.3", "--prompt-file", "{prompt_file}"],
+        args=[
+            "--model",
+            "gpt-6-3-astra-medium",
+            "--verbosity",
+            "0",
+            "--respect-workspace-trust",
+            "false",
+            "--prompt-file",
+            "{prompt_file}",
+            "-p",
+        ],
     )
 
 

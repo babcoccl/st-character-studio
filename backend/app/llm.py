@@ -11,11 +11,19 @@ from pydantic import BaseModel, Field
 
 from . import cards
 from .cards import TIERS, child, safe
-from .config import atomic
+from .config import atomic, local_prompts
 from .services import llm_provider
 
 WEIGHTS = dict(voice=0.25, pacing=0.25, initiative=0.20, craft=0.15, taste=0.15)
 LEAK = re.compile(r"\b(?:" + "|".join(TIERS) + r"|tier[ _]*\d+|\d+\s*points?)\b", re.I)
+# Prose leak detector: catch real mechanic leakage (tier numbers, point totals, or tier names used as phase/stage labels),
+# without false-flagging normal English adjectives like "warm skin" or "cool night air".
+PROSE_LEAK = re.compile(
+    r"\b(?:tier[ _]*\d+|\d+\s*(?:heat\s+)?points?|heat\s+tier|escalation\s+(?:phase|tier|gate))\b"
+    r"|['\"‘’“”](?:" + "|".join(TIERS) + r")['\"‘’“”]"
+    r"|\b(?:" + "|".join(TIERS) + r")\s+(?:phase|tier|stage|level|mode)\b",
+    re.I,
+)
 
 
 class Scenario(BaseModel):
@@ -136,16 +144,37 @@ def direction(data, turn, history, deck):
     return LEAK.sub("", resolve("\n".join(parts))), [e.get("name", "") for e in lore]
 
 
+def _opening_signature(reply: str) -> str:
+    tokens = re.findall(r"[a-z']+", reply.lower())
+    # Skip leading subject pronouns so "*She laughs..." vs "*She steps..." count as distinct openings
+    while tokens and tokens[0] in ("she", "he", "they", "i"):
+        tokens.pop(0)
+    return " ".join(tokens[:3]) if tokens else ""
+
+
+def _is_parrot(user_text: str, reply_text: str) -> bool:
+    clauses = [
+        c.strip() for c in re.split(r"[,;.!?\n]+", user_text.lower()) if c.strip()
+    ]
+    if not clauses:
+        return False
+    tail_words = re.findall(r"[a-z']+", clauses[-1])
+    if len(tail_words) < 3:
+        return False
+    phrase = " ".join(tail_words[-4:])
+    opening = " ".join(re.findall(r"[a-z']+", reply_text[:180].lower()))
+    return phrase in opening
+
+
 def metrics(turns):
     starts = set()
     parrots = leaks = in_range = 0
     for t in turns:
-        reply = t["reply"].lower()
-        starts.add(reply.split()[0])
-        last = re.split(r"[,;.!?]", t["user"].strip(" .!?"))[-1].lower().strip()
-        parrots += int(bool(last) and last in reply)
-        leaks += int(bool(LEAK.search(reply)))
-        in_range += int(180 <= t["words"] <= 300)
+        reply = t["reply"]
+        starts.add(_opening_signature(reply))
+        parrots += int(_is_parrot(t["user"], reply))
+        leaks += int(bool(PROSE_LEAK.search(reply)))
+        in_range += int(160 <= t["words"] <= 360)
     size = len(turns)
     return dict(
         opening_diversity=len(starts) / size,
@@ -295,6 +324,214 @@ async def grade(ws, cfg, key, scenario, job):
     )
     atomic(child(ws.data / "grader_runs", run_id + ".json"), report)
     return run_id
+
+
+class TweakRequest(BaseModel):
+    note: str = ""
+    provider_id: str | None = None
+
+
+TWEAK_SYSTEM_PROMPT = """You are making SMALL, SURGICAL tweaks to an existing SillyTavern character card based on a Playtest Grader evaluation report.
+
+CRITICAL ANTI-OVEREDIT RULES:
+1. Keep changes MINIMAL and TARGETED (1 to 3 small edits total). Do NOT rewrite the character's identity, voice, or strengths that already scored well.
+2. Focus strictly on fixing the specific `weaknesses`, `suggestions`, and lowest-scoring categories/metrics in the evaluation report (plus any `user_note`).
+3. Preserve the character's established tone, voice, and two-gear pacing (banter first, decisive proactive initiative after threshold).
+4. Never mention tier names (Cool, Warm, Simmer, Ignite, Blaze, Scorch, Inferno), tier numbers, or point values inside card text.
+
+AVAILABLE SURGICAL EDIT TYPES (return 1 to 3 items in `edits`):
+- `add_post_history_bullet`: Append 1 concise behavioral bullet (starting with `- `) to `post_history_instructions` (best for Craft issues: banning specific repeated phrases/descriptors spotted by the grader, keeping replies ~200-320 words, varying opening gestures, or preserving user agency). Put the bullet string in `text`.
+- `update_takeover_style`: Refine the short `escalation_profile.takeover_style` paragraph (only when Pacing or Initiative had a clear weakness). Put the revised paragraph in `text`.
+- `update_tier_actions`: Refine ONE specific tier (`tier_1`..`tier_7` in `tier`) with 4 improved character-specific moves in `items` (only when a specific escalation beat was too rushed, weak, or repetitive).
+- `patch_description`: Surgically replace ONE exact short substring (`find` must match verbatim in `description`) with improved wording (`text`) to fix a phrasing/tone issue without rewriting the rest of the bio.
+
+For each edit, provide a concise `reason` citing the exact weakness, metric, or suggestion it addresses."""
+
+
+def tweak_system_prompt(mock: bool = False) -> str:
+    if not mock:
+        override = local_prompts().get("tweak_system_prompt")
+        if isinstance(override, str) and override.strip():
+            return override.strip()
+    return TWEAK_SYSTEM_PROMPT
+
+
+async def tweak_from_report(ws, cfg, run_id: str, request: TweakRequest) -> dict:
+    report_path = child(ws.data / "grader_runs", safe(run_id) + ".json")
+    if not report_path.is_file():
+        raise ValueError("Grader report not found")
+    report = json.loads(report_path.read_bytes())
+    key = report["character"]
+    card = cards.read(cfg, key)
+    d = card["data"]
+    ext = d["extensions"]
+
+    ranked_scores = sorted(report["scores"].items(), key=lambda kv: kv[1])
+    weakest = [k for k, _ in ranked_scores[:2]]
+
+    example = dict(
+        edits=[
+            dict(
+                kind="add_post_history_bullet",
+                tier="",
+                find="",
+                text="- Vary vocal and sensory cues every turn; avoid repeating stock descriptors and keep replies focused at 200-320 words.",
+                items=[],
+                reason="Addresses Craft repetition and keeps replies cleanly inside the target word range.",
+            )
+        ]
+    )
+    contract = dict(
+        type="object",
+        additionalProperties=False,
+        required=["edits"],
+        properties=dict(
+            edits=dict(
+                type="array",
+                minItems=1,
+                maxItems=3,
+                items=dict(
+                    type="object",
+                    additionalProperties=False,
+                    required=["kind", "tier", "find", "text", "items", "reason"],
+                    properties=dict(
+                        kind=dict(
+                            type="string",
+                            enum=[
+                                "add_post_history_bullet",
+                                "update_takeover_style",
+                                "update_tier_actions",
+                                "patch_description",
+                            ],
+                        ),
+                        tier=dict(
+                            type="string",
+                            enum=["", "tier_1", "tier_2", "tier_3", "tier_4", "tier_5", "tier_6", "tier_7"],
+                        ),
+                        find=dict(type="string"),
+                        text=dict(type="string"),
+                        items=dict(type="array", items=dict(type="string")),
+                        reason=dict(type="string"),
+                    ),
+                ),
+            )
+        ),
+    )
+
+    payload = dict(
+        character=key,
+        scores=report["scores"],
+        overall=report["overall"],
+        weakest_categories=weakest,
+        static_metrics=report["metrics"],
+        weaknesses=report["weaknesses"],
+        suggestions=report["suggestions"],
+        user_note=request.note.strip(),
+        current_card=dict(
+            post_history_instructions=d.get("post_history_instructions", ""),
+            takeover_style=ext.get("escalation_profile", {}).get("takeover_style", ""),
+            tier_actions=ext.get("tier_actions", {}),
+            description=d.get("description", ""),
+        ),
+    )
+
+    provider_id = request.provider_id or cfg.routing.drafter_pass_4_provider_id
+
+    async def execute(provider):
+        if ws.mock:
+            return example
+        return await llm_provider.complete_json(
+            provider,
+            tweak_system_prompt(ws.mock),
+            json.dumps(payload, ensure_ascii=False),
+            contract,
+        )
+
+    raw, meta = await llm_provider.routed(cfg, provider_id, execute)
+
+    # Convert surgical edits into clean {path, before, after, reason} proposals
+    changes = []
+    phi_current = d.get("post_history_instructions", "").rstrip()
+    phi_bullets = []
+    phi_reasons = []
+    desc_current = d.get("description", "")
+    desc_next = desc_current
+    desc_reasons = []
+
+    for edit in raw.get("edits", [])[:3]:
+        kind = edit.get("kind", "")
+        reason = (edit.get("reason") or "").strip()
+        if kind == "add_post_history_bullet":
+            bullet = (edit.get("text") or "").strip()
+            if bullet:
+                if not bullet.startswith("-"):
+                    bullet = "- " + bullet
+                if bullet.lower() not in phi_current.lower():
+                    phi_bullets.append(bullet)
+                    if reason:
+                        phi_reasons.append(reason)
+        elif kind == "update_takeover_style":
+            new_style = (edit.get("text") or "").strip()
+            old_style = ext.get("escalation_profile", {}).get("takeover_style", "")
+            if new_style and new_style != old_style:
+                changes.append(
+                    dict(
+                        path="data.extensions.escalation_profile.takeover_style",
+                        before=old_style,
+                        after=new_style,
+                        reason=reason or "Refines post-threshold takeover style.",
+                    )
+                )
+        elif kind == "update_tier_actions":
+            tier = edit.get("tier") or ""
+            new_items = [str(x).strip() for x in (edit.get("items") or []) if str(x).strip()]
+            if tier in ext.get("tier_actions", {}) and len(new_items) >= 2:
+                old_items = ext["tier_actions"][tier]
+                if new_items != old_items:
+                    changes.append(
+                        dict(
+                            path=f"data.extensions.tier_actions.{tier}",
+                            before=old_items,
+                            after=new_items,
+                            reason=reason or f"Refines {tier} repertoire actions.",
+                        )
+                    )
+        elif kind == "patch_description":
+            find_str = edit.get("find") or ""
+            repl_str = edit.get("text") or ""
+            if find_str and repl_str and find_str != repl_str and find_str in desc_next:
+                desc_next = desc_next.replace(find_str, repl_str, 1)
+                if reason:
+                    desc_reasons.append(reason)
+
+    if phi_bullets:
+        phi_after = (phi_current + "\n" + "\n".join(phi_bullets)).strip()
+        changes.insert(
+            0,
+            dict(
+                path="data.post_history_instructions",
+                before=phi_current,
+                after=phi_after,
+                reason=" ".join(phi_reasons) or "Adds targeted behavioral guardrail.",
+            ),
+        )
+    if desc_next != desc_current:
+        changes.append(
+            dict(
+                path="data.description",
+                before=desc_current,
+                after=desc_next,
+                reason=" ".join(desc_reasons) or "Surgical description phrasing tweak.",
+            )
+        )
+
+    return dict(
+        character=key,
+        run_id=run_id,
+        weakest_categories=weakest,
+        proposed_changes=changes,
+        **meta,
+    )
 
 
 def runs(ws):
