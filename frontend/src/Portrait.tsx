@@ -62,8 +62,9 @@ export function Portrait({
   const file = useRef<HTMLInputElement>(null);
   const path = "characters/" + enc(name);
   const person = ctx.people.find((p) => p.name === name);
-  const current =
-    person?.avatar === null ? "" : "/api/" + path + "/avatar?v=" + ctx.version;
+  const current = person?.avatar
+    ? "/api/" + path + "/avatar?v=" + ctx.version
+    : "";
 
   async function updated() {
     setOpen(false);

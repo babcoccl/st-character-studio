@@ -907,20 +907,157 @@ button.pitch.chosen span {
   padding: 6px 10px;
   font-size: 12px;
 }
-.batchrow {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
+.page.factory {
+  padding: 16px 24px 20px;
+  gap: 14px;
 }
-.batchrow.deleted {
-  opacity: 0.48;
+.factory:has(.workbench) {
+  height: 100%;
+}
+.batch-toolbar {
+  min-height: 42px;
+  border-bottom: 1px solid var(--line);
+}
+.batch-toolbar .tabs,
+.inspector-tabs .tabs {
+  border: none;
+}
+.batch-toolbar .tabs button,
+.inspector-tabs .tabs button {
+  padding: 10px 0;
+}
+.launch,
+.batch-toolbar > .row {
+  margin-bottom: 7px;
+}
+.launch label,
+.batch-options label:has(input[type="number"]) {
+  flex-direction: row;
+  align-items: center;
+}
+.factory label input[type="number"] {
+  width: 62px;
+  padding: 6px 8px;
+}
+.batch-setup,
+.workbench,
+.spotlight {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 1.15fr 1fr;
+}
+.factory .panel {
+  padding: 16px;
+}
+.batch-setup .stack,
+.batch-setup .grid {
+  gap: 12px;
+}
+.batch-setup .slots {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.batch-setup .slots .stack {
+  gap: 7px;
+  padding: 10px;
+}
+.batch-setup .slots .between {
+  flex-wrap: wrap;
+  gap: 1px 6px;
+}
+.batch-setup .slots small {
+  font-size: 11px;
+}
+.batch-setup .chips {
+  padding: 4px 8px;
+}
+.batch-setup .between button,
+.batch-setup .field button {
+  padding: 7px 10px;
+}
+.batch-setup .chips button,
+.batch-setup .presets button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.factory fieldset,
+.evaluation,
+.batch-setup label {
+  min-width: 0;
+}
+.factory .persona {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  padding-top: 12px;
+}
+.workbench {
+  grid-template-columns: minmax(355px, 30%) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.workbench > .panel,
+.inspector-body,
+.batch-logs > div {
+  overflow: auto;
+  scrollbar-color: #42434d transparent;
+  scrollbar-width: thin;
+}
+.cohort,
+.cohort-list {
+  gap: 10px;
+}
+.cohort select {
+  font-size: 12px;
+  padding: 8px 6px;
+  flex-shrink: 0;
+}
+.cohort-controls {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.batchrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  background: #141519;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  align-items: center;
+}
+.batchrow.focused {
+  border-color: #a8793a;
+  background: #2a241d;
+}
+.select-card {
+  background: transparent;
+  white-space: normal;
+  text-align: left;
+  padding: 10px;
+  gap: 12px;
+  border: none;
+  line-height: 1.35;
+}
+.batchrow .error {
+  grid-column: 1 / -1;
+  padding: 0 12px 10px;
+}
+.card-actions {
+  padding-right: 7px;
+  gap: 10px;
+}
+.batchrow.deleted .select-card {
+  opacity: 0.65;
 }
 .batchrow.failed {
   border-color: #6b3532;
 }
+.batchrow.kept .badge {
+  color: var(--green);
+  background: #18332c;
+}
 .batchthumb {
-  width: 78px;
-  height: 104px;
+  width: 84px;
+  height: 108px;
+  display: grid;
+  place-items: center;
   object-fit: cover;
   border-radius: 8px;
   flex: none;
@@ -929,14 +1066,237 @@ button.pitch.chosen span {
 .batchinfo {
   flex: 1;
   min-width: 0;
-  gap: 8px;
+  gap: 5px;
+  overflow-wrap: anywhere;
 }
-.batchpitch {
-  color: #cfd2de;
-  line-height: 1.45;
+.batchinfo strong {
+  font-size: 15px;
+  color: #f5f3ef;
 }
-.batchscores {
+.batchinfo b {
+  font-size: 17px;
+}
+.batchinfo .row {
+  gap: 6px;
+}
+.pipeline {
+  border-color: #645035;
+  padding: 12px;
+}
+.pipeline ol {
+  display: flex;
+  justify-content: space-between;
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 10px;
+}
+.pipeline li {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.pipeline .active {
+  color: var(--gold);
+}
+.pipeline .done {
+  color: var(--green);
+}
+.pipeline .skipped {
+  text-decoration: line-through;
+}
+.pipeline i {
+  border-radius: 100%;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #676972;
+  margin: 3.5px 0;
+}
+.batch-logs {
+  font-size: 12px;
+}
+.batch-logs summary {
+  color: #babcc7;
+}
+.batch-logs > div {
+  max-height: 180px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.batch-logs p:first-child {
+  color: #edeef2;
+}
+.workbench .waiting {
+  display: grid;
+  justify-items: center;
   gap: 12px;
+  align-content: center;
+  margin: 0;
+}
+.waiting svg {
+  width: 30px;
+  height: 30px;
+  color: var(--gold);
+}
+.factory .inspector {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.inspector-heading {
+  padding: 14px 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.inspector-heading .between {
+  flex-wrap: wrap;
+}
+.inspector-heading button:not(.tabs button) {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.inspector-body {
+  padding: 16px 18px;
+  font-size: 13px;
+  gap: 14px;
+}
+.inspector-body > * {
+  flex-shrink: 0;
+}
+.spotlight {
+  grid-template-columns: minmax(215px, 29%) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.look,
+.evaluation {
+  gap: 10px;
+}
+.look .portrait {
+  min-height: 0;
+  flex: none;
+  aspect-ratio: 7/9;
+}
+.evaluation p {
+  margin-top: 4px;
+  color: #d2d4dd;
+}
+.evaluation .tags {
+  font-size: 11px;
+  margin: 0;
+}
+.tags .directive {
+  color: #e6b675;
+  background: #322a21;
+}
+.overall {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  flex-wrap: wrap;
+}
+.overall strong {
+  font-size: 25px;
+  color: var(--gold);
+  letter-spacing: -0.5px;
+}
+.score-bars.compact .bar b {
+  width: 34px;
+  text-align: right;
+}
+.bar .delta {
+  min-width: 58px;
+  text-align: center;
+}
+.inspector .critique,
+.transcript {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.transcript svg {
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.card-prose p {
+  margin-top: 12px;
+  white-space: pre-wrap;
+}
+.quick-fields > :nth-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+.quick-actions {
+  position: sticky;
+  bottom: -16px;
+  margin: 0 -18px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  justify-content: flex-end;
+}
+.quick-actions small {
+  margin-right: auto;
+}
+.scroll:has(.workbench) + .toast {
+  bottom: 18px;
+}
+@media (max-width: 1140px) {
+  .factory .panel {
+    padding: 12px;
+  }
+  .factory .inspector {
+    padding: 0;
+  }
+  .spotlight {
+    gap: 12px;
+  }
+  .quick-fields {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 1020px) {
+  .factory:has(.workbench) {
+    height: auto;
+  }
+  .workbench,
+  .batch-setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cohort-list {
+    max-height: 305px;
+    overflow: auto;
+  }
+  .factory .inspector {
+    overflow: visible;
+  }
+  .inspector-body {
+    overflow: visible;
+  }
+  .quick-actions {
+    bottom: 0;
+  }
+}
+@media (max-width: 650px) {
+  .spotlight,
+  .batch-setup .slots {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .factory .look {
+    width: min(100%, 290px);
+    margin: auto;
+  }
+  .pipeline ol {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .factory .tags {
+    display: flex;
+  }
+  .factory .tabs {
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .launch button {
+    width: 100%;
+  }
 }
 select.poolpick {
   padding: 6px 9px;

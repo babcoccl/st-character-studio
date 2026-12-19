@@ -183,9 +183,9 @@ export function Drafter({ ctx }: { ctx: Context }) {
   }
   return (
     <div className="scroll">
-      <main className="page narrow">
+      <main className={mode === "batch" ? "page factory" : "page narrow"}>
         <div className="between">
-          <h1>Card drafter</h1>
+          <h1>{mode === "batch" ? "Batch factory" : "Card drafter"}</h1>
           <div className="row">
             <button
               type="button"

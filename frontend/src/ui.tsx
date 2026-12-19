@@ -11,6 +11,7 @@ export type Person = {
   tweak_rounds: number;
   can_revert: boolean;
 };
+export type BatchSelection = { id: string; character: string };
 export type Context = {
   people: Person[];
   person?: Person;
@@ -23,9 +24,13 @@ export type Context = {
   version: number;
   go: (p: number) => void;
   dirty: (d: boolean) => void;
+  isDirty: boolean;
+  leave: () => boolean;
   drafterMode: "single" | "batch";
   setDrafterMode: (mode: "single" | "batch") => void;
   returnToBatch: boolean;
+  batch: BatchSelection;
+  selectBatch: (batch: BatchSelection) => void;
   initialRunId: string;
   openFromBatch: (page: number, character: string, runId?: string) => void;
   backToBatch: () => void;
@@ -59,19 +64,19 @@ export async function api<T = Row>(
   return data;
 }
 export function useLoad<T>(path: string, version = 0) {
-  const [data, set] = useState<T>();
+  const [result, set] = useState<{ path: string; data: T }>();
   useEffect(() => {
     let active = true;
-    set(undefined);
     if (path)
       api<T>(path).then((x) => {
-        if (active) set(x);
+        if (active) set({ path, data: x });
       });
     return () => {
       active = false;
     };
   }, [path, version]);
-  return data;
+  // Keep the current view mounted during refreshes, never across different keys.
+  return path && result?.path === path ? result.data : undefined;
 }
 export function useJob() {
   const [job, set] = useState<Row>();

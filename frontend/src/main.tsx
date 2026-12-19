@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./style.css";
-import { api, Row, Person, Context } from "./ui";
+import { api, Row, Person, Context, BatchSelection } from "./ui";
 import Editor from "./Editor";
 import Dataset from "./Dataset";
 import Grader from "./Grader";
@@ -26,6 +26,7 @@ function App() {
     [name, setName] = useState(""),
     [dirty, setDirty] = useState(false),
     [drafterMode, setDrafterMode] = useState<"single" | "batch">("single"),
+    [batch, selectBatch] = useState<BatchSelection>({ id: "", character: "" }),
     [returnToBatch, setReturnToBatch] = useState(false),
     [initialRunId, setInitialRunId] = useState("");
   const [people, setPeople] = useState<Person[]>([]),
@@ -134,8 +135,14 @@ function App() {
           version,
           go,
           dirty: setDirty,
+          isDirty: dirty,
+          leave,
           drafterMode,
-          setDrafterMode,
+          setDrafterMode: (mode) => {
+            if (mode !== drafterMode && leave()) setDrafterMode(mode);
+          },
+          batch,
+          selectBatch,
           returnToBatch,
           initialRunId,
           openFromBatch,
@@ -174,15 +181,12 @@ function App() {
         </div>
       </header>
       {ctx ? (
-        <View key={page + ":" + (page === 3 ? "draft" : name)} ctx={ctx} />
+        <View key={page + ":" + (page === 3 ? drafterMode : name)} ctx={ctx} />
       ) : (
         <p className="empty">Connecting to studio…</p>
       )}
       {notice && (
-        <div
-          role="status"
-          className={"toast " + (notice.error ? "error" : "")}
-        >
+        <div role="status" className={"toast " + (notice.error ? "error" : "")}>
           {notice.error ? <TriangleAlert /> : <CheckCircle2 />}
           {notice.message}
         </div>
