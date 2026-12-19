@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { BatchItem, rankBatch, status } from "./batchReview";
-import { scoreDelta } from "./Evaluation";
+import { scoreDelta, toggleTweak } from "./Evaluation";
+import type { Change } from "./Refine";
 
 function item(
   name: string,
@@ -33,6 +34,20 @@ test("deltas retain score precision for gains, ties and regressions", () => {
   expect(scoreDelta(80, 81.2)).toBe(-1.2);
   expect(scoreDelta(87.48, 87.48)).toBe(0);
   expect(scoreDelta(87.48, 87.49)).toBe(-0.01);
+});
+
+test("tweak alternatives for one field can each be selected on their own", () => {
+  const bio = { path: "data.description", before: "Old", after: "New" };
+  const first = {
+    path: "data.extensions.escalation_profile.takeover_style",
+    before: "Direct",
+    after: "Patient",
+  };
+  const second = { ...first, after: "Reserved" };
+  const selected = [bio, first, second].reduce<Change[]>(toggleTweak, []);
+  expect(selected).toEqual([bio, second]);
+  expect(toggleTweak(selected, first)).toEqual([bio, first]);
+  expect(toggleTweak(selected, second)).toEqual([bio]);
 });
 
 test("rank live scores, preserving zero and leaving ungraded and unavailable rows last", () => {

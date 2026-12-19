@@ -152,6 +152,11 @@ export function Transcript({ report }: { report: Row }) {
   );
 }
 
+export function toggleTweak(selected: Change[], proposal: Change) {
+  const others = selected.filter((c) => c.path !== proposal.path);
+  return selected.includes(proposal) ? others : [...others, proposal];
+}
+
 export function EvaluationActions({
   ctx,
   report,
@@ -176,7 +181,7 @@ export function EvaluationActions({
       ctx.cfg.routing.drafter_pass_4_provider_id,
     ),
     [tweakResult, setTweakResult] = useState<Row>(),
-    [tweakSelected, setTweakSelected] = useState<string[]>([]);
+    [tweakSelected, setTweakSelected] = useState<Change[]>([]);
   async function proposeTweaks() {
     setTweakBusy(true);
     setTweakResult(undefined);
@@ -190,8 +195,9 @@ export function EvaluationActions({
         },
       );
       setTweakResult(res);
-      setTweakSelected((res.proposed_changes || []).map((c: Change) => c.path));
-      if (!(res.proposed_changes || []).length) {
+      const proposals: Change[] = res.proposed_changes || [];
+      setTweakSelected(proposals.reduce<Change[]>(toggleTweak, []));
+      if (!proposals.length) {
         notify("No changes proposed — this card already looks solid.");
       }
     } finally {
@@ -199,15 +205,12 @@ export function EvaluationActions({
     }
   }
   async function updateCard(action: "apply" | "revert", runAgain = false) {
-    const changes = tweakResult?.proposed_changes.filter((c: Change) =>
-      tweakSelected.includes(c.path),
-    );
     setTweakBusy(true);
     try {
       await api(
         "characters/" + enc(report.character) + "/" + action + "-tweak",
         "POST",
-        action === "apply" ? { changes } : undefined,
+        action === "apply" ? { changes: tweakSelected } : undefined,
       );
       setTweakOpen(false);
       setTweakResult(undefined);
@@ -306,18 +309,14 @@ export function EvaluationActions({
           {tweakResult && tweakResult.proposed_changes?.length > 0 && (
             <div className="stack">
               {tweakResult.proposed_changes.map(
-                (c: Change & { reason?: string }) => (
-                  <div className="panel stack" key={c.path}>
+                (c: Change & { reason?: string }, index: number) => (
+                  <div className="panel stack" key={index}>
                     <label>
                       <input
                         type="checkbox"
-                        checked={tweakSelected.includes(c.path)}
-                        onChange={(e) =>
-                          setTweakSelected(
-                            e.target.checked
-                              ? [...tweakSelected, c.path]
-                              : tweakSelected.filter((p) => p !== c.path),
-                          )
+                        checked={tweakSelected.includes(c)}
+                        onChange={() =>
+                          setTweakSelected((current) => toggleTweak(current, c))
                         }
                       />
                       <b>{fieldLabel(c.path)}</b>
