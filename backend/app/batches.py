@@ -34,31 +34,55 @@ def latest(ws):
 
 
 def load(ws, batch_id):
-    batch = _read(_path(ws, batch_id))
-    if not batch or batch.get("roster_id") != cards.roster_id(ws.cfg):
+    batch = _archive(ws, _path(ws, batch_id), cards.roster_id(ws.cfg))
+    if not batch:
         raise HTTPException(404, "Batch not found")
     return batch
 
 
 def archive_latest(ws):
-    # Bind the single pre-workbench snapshot to the Cards folder on first open.
-    latest_path = ws.data / "batch_latest.json"
-    batch = _read(latest_path)
+    # Preserve the old snapshot before another launch replaces it. Settings may
+    # point to a different Cards folder until the user switches back.
+    batch = _read(ws.data / "batch_latest.json")
     if batch:
-        if "roster_id" not in batch:
-            batch["roster_id"] = cards.roster_id(ws.cfg)
-            atomic(latest_path, batch)
         path = _path(ws, batch["batch_id"])
         if not path.exists():
             atomic(path, batch)
+
+
+def _archive(ws, path, roster_id):
+    with LOCK:
+        batch = _read(path)
+        if not batch:
+            return None
+        if "roster_id" in batch:
+            return batch if batch["roster_id"] == roster_id else None
+
+        snapshot = _read(ws.data / "batch_latest.json")
+        current = snapshot is not None and snapshot["batch_id"] == batch["batch_id"]
+        if current and "roster_id" in snapshot:
+            batch["roster_id"] = snapshot["roster_id"]
+        else:
+            # Legacy runs only recorded filenames. Leave an unmatched run
+            # unclaimed so it can be recovered after a Cards folder change.
+            saved = [i for i in batch["items"] if _saved(i) and not i.get("deleted")]
+            if not saved:
+                return batch  # Read-only history with no surviving characters.
+            if cards.roster_id(ws.cfg) != roster_id or not any(
+                _exists(ws, item) for item in saved
+            ):
+                return None
+            batch["roster_id"] = roster_id
+        _write(ws, batch, current)
+        return batch if batch["roster_id"] == roster_id else None
 
 
 def _archives(ws):
     roster_id = cards.roster_id(ws.cfg)
     for path in (ws.data / "batch_runs").glob("*.json"):
         if not path.is_symlink():
-            batch = _read(path)
-            if batch and batch.get("roster_id") == roster_id:
+            batch = _archive(ws, path, roster_id)
+            if batch:
                 yield batch
 
 

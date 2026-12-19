@@ -162,6 +162,65 @@ def test_archived_batch_only_targets_its_original_cards_folder(studio):
     assert client.get(url).json()["items"][0]["deleted"]
 
 
+def test_legacy_snapshot_waits_for_its_cards_folder(tmp_path):
+    ws = Workspace(tmp_path, mock=True)
+    original = ws.cfg
+    cards.save(original, "Tess", cards.blank("Tess"))
+    atomic(
+        ws.data / "batch_latest.json",
+        dict(
+            job_id="previous",
+            status="completed",
+            requested=1,
+            started="2024-02-03T17:00:00+00:00",
+            items=[dict(name="Tess", status="completed")],
+        ),
+    )
+    ws.cfg = other_roster(ws)
+    history = "/api/drafter/batches"
+    latest = "/api/drafter/batch/latest"
+    with TestClient(create_app(ws)) as client:
+        assert client.get(latest).json()["latest"] is None
+        assert client.get(history).json() == []
+        assert client.get(history + "/previous").status_code == 404
+        run(client, "drafter/batch", count=1, run_grader=False, run_portrait=False)
+        other = ws.cfg
+        ws.cfg = original
+        assert client.get(latest).json()["latest"]["batch_id"] == "previous"
+        assert client.get(history + "/previous").json()["items"][0]["exists"]
+        ws.cfg = other
+        cards.save(other, "Tess", cards.blank("Tess"))
+        assert client.get(history + "/previous").status_code == 404
+
+
+@pytest.mark.parametrize("tagged_latest", [False, True])
+def test_untagged_archives_preserve_kept_cards(tmp_path, tagged_latest):
+    ws = Workspace(tmp_path, mock=True)
+    for day, name in [(1, "Julian"), (2, "Elena")]:
+        batch = dict(
+            batch_id=name,
+            status="completed",
+            requested=1,
+            started=f"2024-02-0{day}T17:00:00+00:00",
+            items=[dict(name=name, status="completed", kept=True)],
+        )
+        atomic(ws.data / "batch_runs" / (name + ".json"), batch)
+    if tagged_latest:
+        batch["roster_id"] = cards.roster_id(ws.cfg)
+    atomic(ws.data / "batch_latest.json", batch)
+
+    history = "/api/drafter/batches"
+    with TestClient(create_app(ws)) as client:
+        assert client.get(history + "/Julian").json()["items"][0]["kept"]
+        runs = client.get(history).json()
+        assert [r["batch_id"] for r in runs] == ["Elena", "Julian"]
+        assert all(r["kept_count"] == 1 for r in runs)
+        assert client.get(history + "/Elena").json()["items"][0]["exists"]
+        latest = json.loads((ws.data / "batch_latest.json").read_bytes())
+        assert latest == json.loads((ws.data / "batch_runs/Elena.json").read_bytes())
+        assert latest["roster_id"] == cards.roster_id(ws.cfg)
+
+
 def test_legacy_snapshot_and_external_card_removal(tmp_path):
     ws = Workspace(tmp_path, mock=True)
     atomic(
