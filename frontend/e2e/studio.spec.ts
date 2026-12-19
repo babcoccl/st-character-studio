@@ -155,6 +155,28 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   expect(errors).toEqual([]);
 });
 
+test("switching to Batch factory guards an unpitched single-card twist", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Drafter").click();
+  const twist = page.getByRole("textbox", {
+    name: "Optional twist / guardrail",
+    exact: true,
+  });
+  await twist.fill("A late arrival");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await button("Batch factory").click();
+  await expect(twist).toHaveValue("A late arrival");
+  page.once("dialog", (dialog) => dialog.accept());
+  await button("Batch factory").click();
+  await expect(button("Configure & run")).toBeVisible();
+  await button("Single card").click();
+  await expect(twist).toHaveValue("");
+});
+
 test("batch sorting stays in view alongside the selected inspector", async ({
   page,
 }) => {

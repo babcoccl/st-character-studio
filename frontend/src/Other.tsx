@@ -238,7 +238,10 @@ export function Drafter({ ctx }: { ctx: Context }) {
                     cfg={ctx.cfg}
                     label={"Pass " + next + " provider"}
                     value={provider(next)}
-                    onChange={(id) => choose({ ...overrides, [next]: id })}
+                    onChange={(id) => {
+                      choose({ ...overrides, [next]: id });
+                      ctx.dirty(true);
+                    }}
                   />
                   <Execution cfg={ctx.cfg} result={last} />
                 </section>
@@ -246,9 +249,16 @@ export function Drafter({ ctx }: { ctx: Context }) {
                   <section className="panel stack">
                     <Wildcards
                       seeds={seeds}
-                      setSeeds={setSeeds}
+                      setSeeds={(values) => {
+                        // The initial automatic roll is the untouched default.
+                        if (Object.keys(seeds).length) ctx.dirty(true);
+                        setSeeds(values);
+                      }}
                       locked={locked}
-                      setLocked={setLocked}
+                      setLocked={(values) => {
+                        setLocked(values);
+                        ctx.dirty(true);
+                      }}
                       busy={busy}
                     />
                     <label>
@@ -257,7 +267,10 @@ export function Drafter({ ctx }: { ctx: Context }) {
                         rows={2}
                         placeholder="A secret, a boundary or a surprising connection…"
                         value={brief}
-                        onChange={(e) => setBrief(e.target.value)}
+                        onChange={(e) => {
+                          setBrief(e.target.value);
+                          ctx.dirty(true);
+                        }}
                       />
                     </label>
                     {!step && (
