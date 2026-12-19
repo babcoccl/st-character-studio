@@ -89,32 +89,18 @@ export default function Grader({ ctx }: { ctx: Context }) {
               scores as a grounded relative ranking signal backed by the
               transcript and written critique below.
             </small>
-            <div className="table">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Metric</th>
-                    <th>Weight</th>
-                    <th>How it's scored</th>
-                    <th>What it measures</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {keys.map((k) => (
-                    <tr key={k}>
-                      <td>
-                        <b>{title(k)}</b>
-                      </td>
-                      <td className="gold">{RUBRIC[k].weight}</td>
-                      <td>
-                        <span className="badge">{RUBRIC[k].source}</span>
-                      </td>
-                      <td>{RUBRIC[k].summary}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <dl className="stack">
+              {keys.map((k) => (
+                <div key={k}>
+                  <dt className="row wrap">
+                    <b>{title(k)}</b>
+                    <span className="gold">{RUBRIC[k].weight}</span>
+                    <span className="badge">{RUBRIC[k].source}</span>
+                  </dt>
+                  <dd>{RUBRIC[k].summary}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
         </details>
         <div className="split">

@@ -75,7 +75,10 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await button("Settings").click();
   await button("Edit Devin CLI (Astra 6.3)").click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Argument 4", { exact: true })).toHaveValue(
+  await expect(dialog.getByLabel("Argument 7", { exact: true })).toHaveValue(
+    "--prompt-file",
+  );
+  await expect(dialog.getByLabel("Argument 8", { exact: true })).toHaveValue(
     "{prompt_file}",
   );
   await expect(dialog.getByLabel("Input mode")).toHaveValue("prompt_file");

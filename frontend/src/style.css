@@ -1309,6 +1309,15 @@ select.poolpick {
   gap: 8px;
   font-weight: 560;
 }
+.rubric dl,
+.rubric dd {
+  margin: 0;
+  font-size: 13px;
+}
+.rubric dd {
+  margin-top: 4px;
+  color: #cfd2de;
+}
 .baritem {
   gap: 3px;
 }
