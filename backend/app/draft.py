@@ -1,3 +1,4 @@
+import asyncio
 import json
 import random
 import time
@@ -8,7 +9,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import cards, comfy, concepts as concept_pools, llm
+from . import batches, cards, comfy, concepts as concept_pools, llm
 from .config import LOCK, atomic, local_prompts
 from .services import llm_provider
 
@@ -635,20 +636,6 @@ def _is_unused_name(cfg, name: str) -> bool:
     return True
 
 
-def _persist_batch(ws, job_id: str, payload: dict):
-    atomic(ws.data / "batch_latest.json", dict(job_id=job_id, **payload))
-
-
-def latest_batch(ws) -> dict | None:
-    path = ws.data / "batch_latest.json"
-    if not path.is_file():
-        return None
-    try:
-        return json.loads(path.read_bytes())
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
 def batch_total_steps(request: BatchRequest) -> int:
     per_char = 4 + (1 if request.run_portrait else 0) + (
         request.grader_turns + 1 if request.run_grader else 0
@@ -659,7 +646,15 @@ def batch_total_steps(request: BatchRequest) -> int:
 async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
     per_char = batch_total_steps(request) // request.count
     items: list[dict] = []
-    job["items"] = items
+    skipped = [
+        label
+        for label, enabled in (
+            ("Portrait", request.run_portrait),
+            ("Grade", request.run_grader),
+        )
+        if not enabled
+    ]
+    job.update(items=items, requested=request.count, skipped=skipped)
     prev_seeds: dict[str, str] = {}
     catalog = pass4_presets(ws.mock)
     pmap = {p["id"]: p for p in catalog}
@@ -681,21 +676,31 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
     started = datetime.now(timezone.utc).isoformat()
     cancelled = False
 
-    def save_snapshot(status_str="running"):
-        _persist_batch(
-            ws,
-            job["job_id"],
-            dict(
-                status=status_str,
-                started=started,
-                updated=datetime.now(timezone.utc).isoformat(),
-                requested=request.count,
-                cancelled=cancelled,
-                items=items,
-            ),
+    def save_snapshot(status="running"):
+        snapshot = dict(
+            batch_id=job["job_id"],
+            job_id=job["job_id"],
+            status=status,
+            started=started,
+            updated=datetime.now(timezone.utc).isoformat(),
+            requested=request.count,
+            cancelled=cancelled,
+            skipped=skipped,
+            logs=job["logs"],
+            items=items,
         )
+        batches.persist(ws, snapshot)
+        return snapshot
 
-    save_snapshot("running")
+    async def stage(label, detail):
+        job.update(stage=label, position=idx + 1, character=char_name)
+        prefix = f"{char_name} · " if char_name else ""
+        job["logs"].append(f"{label_prefix} {prefix}{detail}")
+        if ws.mock:
+            # Let the demo UI observe the otherwise synchronous mock passes.
+            await asyncio.sleep(0.1)
+
+    save_snapshot()
     for idx in range(request.count):
         if job.get("cancel"):
             cancelled = True
@@ -706,9 +711,11 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
         char_t0 = time.perf_counter()
         label_prefix = f"[{idx + 1}/{request.count}]"
         char_name = ""
+        saved = False
         chip_labels: list[str] = []
         try:
             # Roll fresh wildcard seeds; for any dimension with pins, cycle evenly across the pinned choices
+            await stage("Seeds", "Rolling wildcard seeds…")
             char_locked = {
                 dim: order[idx % len(order)] for dim, order in pin_orders.items()
             }
@@ -722,7 +729,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             )
             seeds = roll_res["rolls"][0]["seeds"]
             prev_seeds = seeds
-            job["logs"].append(f"{label_prefix} Pass 1: pitching concepts…")
+            await stage("Concept", "Pass 1: pitching concepts…")
 
             # Pass 1 — retry once if all 3 pitched names somehow collide on disk
             chosen_concept = None
@@ -749,7 +756,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
 
             char_name = chosen_concept["name"]
             job["current"] = char_start_step + 1
-            job["logs"].append(f"{label_prefix} {char_name} · Pass 2: profiles…")
+            await stage("Profiles", "Pass 2: profiles…")
 
             # Pass 2 — Visual & Escalation profiles
             p2 = await step(
@@ -765,7 +772,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             )
             card = p2["card"]
             job["current"] = char_start_step + 2
-            job["logs"].append(f"{label_prefix} {char_name} · Pass 3: prose & openings…")
+            await stage("Prose", "Pass 3: prose & openings…")
 
             # Pass 3 — Prose, Greetings & Lorebook
             p3 = await step(
@@ -792,8 +799,8 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 flavor_pool,
                 catalog,
             )
-            job["logs"].append(
-                f"{label_prefix} {char_name} · Pass 4: deep refinement ({', '.join(chip_labels) or 'custom'})…"
+            await stage(
+                "Pass 4", f"Pass 4: deep refinement ({', '.join(chip_labels) or 'custom'})…"
             )
             p4 = await step(
                 ws,
@@ -815,7 +822,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             # Portrait generation + commit card & PNG to roster
             raw_portrait = None
             if request.run_portrait:
-                job["logs"].append(f"{label_prefix} {char_name} · generating portrait…")
+                await stage("Portrait", "Generating portrait…")
                 raw_portrait = await comfy.render(
                     cfg,
                     ws.mock,
@@ -830,6 +837,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 job["current"] = char_start_step + 5
 
             saved_card = commit_card(cfg, card, raw_portrait)
+            saved = True
             lint_warnings = cards.lint(cfg, saved_card)
 
             # Playtest & score evaluation
@@ -837,8 +845,8 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             scores = None
             run_id = None
             if request.run_grader:
-                job["logs"].append(
-                    f"{label_prefix} {char_name} · playtesting & grading ({request.grader_turns} turns)…"
+                await stage(
+                    "Grade", f"Playtesting & grading ({request.grader_turns} turns)…"
                 )
                 run_id = await llm.grade(
                     ws,
@@ -879,16 +887,16 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             job["logs"].append(
                 f"{label_prefix} {char_name} · done ({score_txt}, {elapsed_sec}s)"
             )
-            save_snapshot("running")
         except Exception as exc:
             elapsed_sec = round(time.perf_counter() - char_t0, 1)
             err = str(exc)[:400] or type(exc).__name__
             items.append(
                 dict(
                     status="failed",
+                    saved=saved,
                     name=char_name or f"Character #{idx + 1}",
-                    archetype="",
-                    pitch="",
+                    archetype=chosen_concept.get("archetype", "") if saved else "",
+                    pitch=chosen_concept.get("pitch", "") if saved else "",
                     chips=chip_labels,
                     seeds={},
                     overall=None,
@@ -903,15 +911,6 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             job["logs"].append(
                 f"{label_prefix} {char_name or 'Character'} · failed: {err}"
             )
-            save_snapshot("running")
+        save_snapshot()
 
-    summary = dict(
-        status="cancelled" if cancelled else "completed",
-        started=started,
-        updated=datetime.now(timezone.utc).isoformat(),
-        requested=request.count,
-        cancelled=cancelled,
-        items=items,
-    )
-    _persist_batch(ws, job["job_id"], summary)
-    return summary
+    return save_snapshot("cancelled" if cancelled else "completed")

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import cards, comfy, datasets, draft, llm, concepts
+from . import batches, cards, comfy, datasets, draft, llm, concepts
 from .config import LOCK, ROOT, Workspace, Settings, atomic, DEFAULTS
 from .services.llm_provider import smoke_test
 
@@ -22,6 +22,7 @@ def create_app(workspace=None):
     ws = workspace or Workspace()
     if ws.mock:
         datasets.seed_mock(ws)
+    batches.archive_latest(ws)
     app = FastAPI(title="Character Studio")
     app.add_middleware(
         TrustedHostMiddleware,
@@ -193,15 +194,7 @@ def create_app(workspace=None):
             json_path = cards.child(cfg.cards_dir, key + ".json")
             json_path.unlink(missing_ok=True)
             avatar_path.unlink(missing_ok=True)
-            latest = draft.latest_batch(ws)
-            if latest and isinstance(latest.get("items"), list):
-                changed = False
-                for item in latest["items"]:
-                    if item.get("name") == key and not item.get("deleted"):
-                        item["deleted"] = True
-                        changed = True
-                if changed:
-                    atomic(ws.data / "batch_latest.json", latest)
+            batches.mark_deleted(ws, key)
         return dict(deleted=key)
 
     @app.post("/api/characters/{key}/sync-png")
@@ -353,11 +346,12 @@ def create_app(workspace=None):
     @app.post("/api/drafter/batch")
     async def batch_start(request: draft.BatchRequest):
         cfg = ws.cfg
-        return start(
+        started = start(
             "drafter:batch",
             draft.batch_total_steps(request),
             lambda j: draft.batch_generate(ws, cfg, request, j),
         )
+        return dict(**started, batch_id=started["job_id"])
 
     @app.get("/api/drafter/batch/latest")
     def batch_latest():
@@ -370,7 +364,25 @@ def create_app(workspace=None):
             ),
             None,
         )
-        return dict(active_job=active, latest=draft.latest_batch(ws))
+        latest = batches.latest(ws)
+        if latest:
+            batches.hydrate(ws, latest)
+            if active and latest["batch_id"] == active["job_id"]:
+                active = {**active, "items": latest["items"]}
+        return dict(active_job=active, latest=latest)
+
+    @app.get("/api/drafter/batches")
+    def batch_history():
+        return batches.summaries(ws)
+
+    @app.get("/api/drafter/batches/{batch_id}")
+    def batch_detail(batch_id: str):
+        return batches.hydrate(ws, batches.load(ws, batch_id))
+
+    @app.put("/api/drafter/batches/{batch_id}/keep")
+    def keep(batch_id: str, name: str = Body(), kept: bool = Body()):
+        batches.set_kept(ws, batch_id, name, kept)
+        return dict(name=name, kept=kept)
 
     @app.post("/api/drafter/portrait")
     async def preview_avatar(card: cards.Card):
