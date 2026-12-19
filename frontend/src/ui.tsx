@@ -8,6 +8,8 @@ export type Person = {
   score: number | null;
   lora: number;
   lint: number;
+  tweak_rounds: number;
+  can_revert: boolean;
 };
 export type Context = {
   people: Person[];
@@ -15,6 +17,7 @@ export type Context = {
   name: string;
   select: (name: string) => void;
   refresh: () => Promise<void>;
+  refreshRoster: () => Promise<void>;
   cfg: Row;
   health: Row;
   version: number;

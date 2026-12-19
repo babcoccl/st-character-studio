@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
@@ -33,21 +33,27 @@ function App() {
     [health, setHealth] = useState<Row>(),
     [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<Row>();
-  async function refresh() {
-    const [rows, c, h] = await Promise.all([
-      api<Person[]>("characters"),
-      api("system/config"),
-      api("system/health"),
-    ]);
+  const rosterRequest = useRef(0);
+  const refreshRoster = useCallback(async () => {
+    const request = ++rosterRequest.current;
+    const rows = await api<Person[]>("characters");
+    if (request !== rosterRequest.current) return;
     setPeople(rows);
-    setCfg(c);
-    setHealth(h);
     setVersion(Date.now());
     setName((old) =>
       rows.some((x) => x.name === old)
         ? old
         : rows.find((x) => x.name === "Elena")?.name || rows[0]?.name || "",
     );
+  }, []);
+  async function refresh() {
+    const [c, h] = await Promise.all([
+      api("system/config"),
+      api("system/health"),
+      refreshRoster(),
+    ]);
+    setCfg(c);
+    setHealth(h);
   }
   useEffect(() => {
     let timer = 0;
@@ -122,6 +128,7 @@ function App() {
           name,
           select,
           refresh,
+          refreshRoster,
           cfg,
           health,
           version,
