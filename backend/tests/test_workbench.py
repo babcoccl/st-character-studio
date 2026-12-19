@@ -327,6 +327,29 @@ def test_surgical_tweak_revert_after_restart_preserves_later_edits(studio):
         assert restarted.post(url + "/revert-tweak").status_code == 409
 
 
+def test_tweak_undo_is_independent_for_same_name_in_two_folders(studio):
+    ws, client = studio
+    first = ws.cfg
+    second = other_roster(ws)
+    url = "/api/characters/Elena"
+    source = client.get(url).json()
+    cards.save(second, "Elena", source, create=True)
+    cards.sync(second, "Elena", client.get(url + "/avatar").content)
+    before = source["data"]["description"]
+
+    for cfg, text in [(first, "First roster"), (second, "Second roster")]:
+        ws.cfg = cfg
+        assert client.post(url + "/revert-tweak").status_code == 409
+        edit = dict(path="data.description", before=before, after=text)
+        response = client.post(url + "/apply-tweak", json=dict(changes=[edit]))
+        assert response.json() == dict(can_revert=True, tweak_rounds=1)
+
+    for cfg in (first, second):
+        ws.cfg = cfg
+        assert client.post(url + "/revert-tweak").is_success
+        assert client.get(url).json()["data"]["description"] == before
+
+
 def test_tweak_sync_failure_preserves_json_and_undo(studio, monkeypatch):
     ws, client = studio
     url = "/api/characters/Elena"

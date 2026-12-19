@@ -22,7 +22,8 @@ class Selection(BaseModel):
 
 
 def snapshot(ws, key):
-    return cards.child(ws.data / "tweak_snapshots", cards.safe(key) + ".json")
+    folder = cards.child(ws.data / "tweak_snapshots", cards.roster_id(ws.cfg))
+    return cards.child(folder, cards.safe(key) + ".json")
 
 
 def _read(path):
