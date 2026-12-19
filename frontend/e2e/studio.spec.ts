@@ -180,7 +180,8 @@ test("batch sorting stays in view alongside the selected inspector", async ({
     expect(
       await cohort.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
-    await expect(button("Tweak from evaluation")).toBeVisible();
+    await expect(button("Tweak from evaluation")).toBeInViewport({ ratio: 1 });
+    await expect(button("Re-grade")).toBeInViewport({ ratio: 1 });
   }
   const selected = cohort.locator('.select-card[aria-pressed="true"]');
   const original = await selected.getAttribute("aria-label");

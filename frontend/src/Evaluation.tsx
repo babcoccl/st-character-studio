@@ -114,8 +114,7 @@ export function ScoreBars({
         Static Craft <b className="gold">{report.metrics.score}/10</b> · Opening
         diversity {Math.round(report.metrics.opening_diversity * 100)}% ·{" "}
         {report.metrics.parrots} echoes · {report.metrics.leaks} leaks ·{" "}
-        {report.metrics.in_range}/{report.turns.length} replies in the 160–360
-        word range
+        {report.metrics.in_range}/{report.turns.length} replies at 160–360 words
       </small>
     </div>
   );
