@@ -58,4 +58,18 @@ Drafter → Single card | Batch factory
                                                └─ Visual & LoRA → same portrait dialog
 ```
 
-The target is zero top-level switches for triage, visual experiments, short edits and re-grading. Returning to a previous run takes one dropdown selection. A long-running job can continue while an earlier cohort is open.
+## Verified redesign
+
+The follow-up Chrome walkthrough used fresh two-character batches with the same mock settings and viewports. From the workbench, selecting the next character showed the critique in one click. Opening Quick Edit, focusing Core visual, opening the regenerator, generating and accepting took five clicks. The preview used the unsaved text. Saving the text to the card was a separate action. From a selected evaluation, Tweak → Propose → Apply selected & re-grade → Revert took four clicks. Each path stayed in Drafter.
+
+Opening Batch history and picking an earlier run took two clicks. The full Editor breadcrumb returned to the same earlier run and character. Leaving a running batch and returning reattached to its live stage, and Stop after current retained completed cards.
+
+| Measurement in CSS pixels | 1440×900 | 1280×800 |
+| --- | ---: | ---: |
+| Setup content width | 1,372 | 1,217 |
+| Setup page vertical travel | 0 | 51 |
+| Live pipeline panel top | 295 | 277 |
+| Review page vertical travel | 0 | 0 |
+| Cohort / inspector width | 410 / 942 | 368 / 844 |
+
+The cohort and inspector scroll independently. Filter, Sort, Tweak and Re-grade were fully visible on selection. Setup, review, portrait comparison and the Editor had no horizontal overflow at either size. The browser verified avatar replacement by the updated image URL and saved PNG. Controlled tests covered a lower re-grade and checked both embedded metadata formats.
