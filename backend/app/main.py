@@ -130,7 +130,7 @@ def create_app(workspace=None):
     async def roster():
         cfg = ws.cfg
         available = (await comfy.status(cfg, ws.mock))["loras"]
-        scores = {r["character"]: r["overall"] for r in reversed(llm.runs(ws))}
+        scores = batches.roster_scores(ws)
         result = []
         roster_cards = list(cards.roster(cfg))
         known = {key: cards.traits(card) for key, card in roster_cards}

@@ -715,6 +715,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
         label_prefix = f"[{idx + 1}/{request.count}]"
         char_name = ""
         saved = False
+        saved_at = None
         chip_labels: list[str] = []
         try:
             # Roll fresh wildcard seeds; for any dimension with pins, cycle evenly across the pinned choices
@@ -839,6 +840,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 )
                 job["current"] = char_start_step + 5
 
+            saved_at = datetime.now(timezone.utc).isoformat()
             saved_card = commit_card(cfg, card, raw_portrait)
             saved = True
             lint_warnings = cards.lint(cfg, saved_card)
@@ -873,6 +875,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             elapsed_sec = round(time.perf_counter() - char_t0, 1)
             entry = dict(
                 status="completed",
+                saved_at=saved_at,
                 name=char_name,
                 archetype=chosen_concept.get("archetype", ""),
                 pitch=chosen_concept.get("pitch", ""),
@@ -897,6 +900,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 dict(
                     status="failed",
                     saved=saved,
+                    saved_at=saved_at if saved else None,
                     name=char_name or f"Character #{idx + 1}",
                     archetype=chosen_concept.get("archetype", "") if saved else "",
                     pitch=chosen_concept.get("pitch", "") if saved else "",

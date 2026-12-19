@@ -188,6 +188,7 @@ def metrics(turns):
 
 
 async def grade(ws, cfg, key, scenario, job):
+    started = datetime.now(timezone.utc).isoformat()
     d = cards.read(cfg, key)["data"]
     rules = preferences(
         cfg.preferences_path, key, d.get("tags", []) + [d.get("genre", "")]
@@ -314,6 +315,8 @@ async def grade(ws, cfg, key, scenario, job):
         **judge,
         id=run_id,
         character=key,
+        roster_id=cards.roster_id(cfg),
+        started=started,
         created=now.isoformat(),
         overall=overall,
         greeting=greeting,
@@ -536,9 +539,14 @@ async def tweak_from_report(ws, cfg, run_id: str, request: TweakRequest) -> dict
 
 def runs(ws):
     summaries = []
+    roster_id = cards.roster_id(ws.cfg)
     for path in (ws.data / "grader_runs").glob("*.json"):
         item = json.loads(path.read_bytes())
-        summaries.append(
-            {k: item[k] for k in ("id", "character", "created", "scores", "overall")}
-        )
+        if item.get("roster_id", roster_id) != roster_id:
+            continue
+        summary = {
+            k: item[k] for k in ("id", "character", "created", "scores", "overall")
+        }
+        summary["started"] = item.get("started", item["created"])
+        summaries.append(summary)
     return sorted(summaries, key=lambda r: r["created"], reverse=True)

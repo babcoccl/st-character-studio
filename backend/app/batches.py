@@ -117,16 +117,31 @@ def _exists(ws, item):
     return cards.child(ws.cfg.cards_dir, cards.safe(item["name"]) + ".json").is_file()
 
 
-def _grades(ws):
+def _grades(ws, archives):
+    # A playtest that started before this card was saved belongs to a namesake,
+    # even if its report finished after the replacement was created.
+    since = defaultdict(str)
+    for batch in archives:
+        for item in batch["items"]:
+            if _saved(item) and not item.get("deleted"):
+                saved_at = item.get("saved_at") or batch.get("started", "")
+                name = item["name"]
+                since[name] = max(since[name], saved_at)
     grades = defaultdict(list)
     for run in llm.runs(ws):  # newest first
-        grades[run["character"]].append(run)
+        if run["started"] >= since[run["character"]]:
+            grades[run["character"]].append(run)
     return grades
+
+
+def roster_scores(ws):
+    grades = _grades(ws, _archives(ws))
+    return {name: runs[0]["overall"] for name, runs in grades.items()}
 
 
 def hydrate(ws, batch, grades=None):
     if grades is None:
-        grades = _grades(ws)
+        grades = _grades(ws, [batch])
     for item in batch["items"]:
         exists = _exists(ws, item)
         runs = grades[item["name"]] if exists else []
@@ -146,9 +161,10 @@ def hydrate(ws, batch, grades=None):
 
 
 def summaries(ws):
-    grades = _grades(ws)
+    archives = list(_archives(ws))
+    grades = _grades(ws, archives)
     result = []
-    for batch in _archives(ws):
+    for batch in archives:
         items = hydrate(ws, batch, grades)["items"]
         scores = [i["latest_overall"] for i in items if i["latest_overall"] is not None]
         result.append(

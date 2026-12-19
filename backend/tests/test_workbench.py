@@ -5,7 +5,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import cards, comfy, llm
+from app import cards, comfy, draft, llm
 from app.config import Workspace, atomic
 from app.main import create_app
 from test_batch import wait_job
@@ -87,6 +87,41 @@ def test_history_joins_latest_grade_without_replacing_original(studio, monkeypat
         assert restarted.get(first_url).json()["items"][0]["deleted"]
         assert restarted.get(history + "/missing").status_code == 404
         assert restarted.get(history + "/bad%5Cpath").status_code == 400
+
+
+def test_reused_name_starts_ungraded_and_gets_only_its_own_runs(studio, monkeypatch):
+    ws, client = studio
+    original = run(client, "drafter/batch", count=1, run_portrait=False)
+    name = original["items"][0]["name"]
+    assert client.delete("/api/characters/" + name).is_success
+    step = draft.step
+
+    async def reuse_name(ws, cfg, index, request):
+        result = await step(ws, cfg, index, request)
+        if index == 1:
+            result["concepts"] = [dict(result["concepts"][0], name=name)]
+        return result
+
+    monkeypatch.setattr(draft, "step", reuse_name)
+    batch = run(client, "drafter/batch", count=1, run_portrait=False, run_grader=False)
+    url = "/api/drafter/batches/" + batch["batch_id"]
+    item = client.get(url).json()["items"][0]
+    assert item["name"] == name and item["exists"]
+    assert item["grade_count"] == 0 and item["latest_run_id"] is None
+    assert client.get("/api/drafter/batches").json()[0]["avg_score"] is None
+    row = next(p for p in client.get("/api/characters").json() if p["name"] == name)
+    assert row["score"] is None
+
+    (uid,) = run(client, "grader/run", characters=[name], persona="Witty")
+    cfg = ws.cfg
+    ws.cfg = other_roster(ws)
+    assert client.post("/api/characters", params={"name": name}).is_success
+    run(client, "grader/run", characters=[name], persona="Other roster")
+    ws.cfg = cfg
+    item = client.get(url).json()["items"][0]
+    assert item["grade_count"] == 1 and item["latest_run_id"] == uid
+    assert item["initial_run_id"] is None
+    assert len(client.get("/api/grader/runs").json()) == 2
 
 
 def other_roster(ws):
