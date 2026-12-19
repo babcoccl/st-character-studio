@@ -65,11 +65,8 @@ def _archive(ws, path, roster_id):
         else:
             # Legacy runs only recorded filenames. Leave an unmatched run
             # unclaimed so it can be recovered after a Cards folder change.
-            saved = [i for i in batch["items"] if _saved(i) and not i.get("deleted")]
-            if not saved:
-                return batch  # Read-only history with no surviving characters.
             if cards.roster_id(ws.cfg) != roster_id or not any(
-                _exists(ws, item) for item in saved
+                _exists(ws, item) for item in batch["items"]
             ):
                 return None
             batch["roster_id"] = roster_id

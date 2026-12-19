@@ -193,6 +193,34 @@ def test_legacy_snapshot_waits_for_its_cards_folder(tmp_path):
         assert client.get(history + "/previous").status_code == 404
 
 
+@pytest.mark.parametrize(
+    "items",
+    [
+        [],
+        [dict(name="Elena", status="failed")],
+        [dict(name="Elena", status="completed", deleted=True)],
+    ],
+)
+def test_legacy_run_without_surviving_cards_needs_a_folder_id(studio, items):
+    ws, client = studio
+    original = ws.cfg
+    batch = dict(batch_id="old", status="completed", requested=1, items=items)
+    archive = ws.data / "batch_runs/old.json"
+    atomic(archive, batch)
+    history = "/api/drafter/batches"
+    ws.cfg = other_roster(ws)
+    assert client.get(history).json() == []
+    assert client.get("/api/drafter/batch/latest").json()["latest"] is None
+    assert client.get(history + "/old").status_code == 404
+    assert json.loads(archive.read_bytes()) == batch
+
+    batch["roster_id"] = cards.roster_id(original)
+    atomic(ws.data / "batch_latest.json", batch)
+    assert client.get(history).json() == []
+    ws.cfg = original
+    assert client.get(history + "/old").json()["batch_id"] == "old"
+
+
 @pytest.mark.parametrize("tagged_latest", [False, True])
 def test_untagged_archives_preserve_kept_cards(tmp_path, tagged_latest):
     ws = Workspace(tmp_path, mock=True)
