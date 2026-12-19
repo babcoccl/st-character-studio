@@ -89,6 +89,44 @@ def test_history_joins_latest_grade_without_replacing_original(studio, monkeypat
         assert restarted.get(history + "/bad%5Cpath").status_code == 400
 
 
+def other_roster(ws):
+    return ws.cfg.model_copy(
+        update=dict(
+            cards_dir=ws.data / "other_cards",
+            st_chars_dir=ws.data / "other_avatars",
+        )
+    )
+
+
+def test_archived_batch_only_targets_its_original_cards_folder(studio):
+    ws, client = studio
+    original = ws.cfg
+    history = "/api/drafter/batches"
+    batch = run(client, "drafter/batch", count=1, run_portrait=False, run_grader=False)
+    name = batch["items"][0]["name"]
+    url = history + "/" + batch["batch_id"]
+    ws.cfg = other_roster(ws)
+    assert client.post("/api/characters", params={"name": name}).is_success
+    assert client.get(history).json() == []
+    assert client.get("/api/drafter/batch/latest").json()["latest"] is None
+    assert client.get(url).status_code == 404
+    assert client.put(url + "/keep", json=dict(name=name, kept=True)).status_code == 404
+    card = "/api/characters/" + name
+    assert (
+        client.delete(card, params={"batch_id": batch["batch_id"]}).status_code == 404
+    )
+    assert client.get(card).is_success
+    assert client.delete(card).is_success
+    run(client, "drafter/batch", count=1, run_grader=False, run_portrait=False)
+    ws.cfg = original
+    assert client.get(url).json()["items"][0]["exists"]
+    assert client.get(history).json()[0]["saved_count"] == 1
+    latest = client.get("/api/drafter/batch/latest").json()["latest"]
+    assert latest["batch_id"] == batch["batch_id"]
+    assert client.delete(card, params={"batch_id": batch["batch_id"]}).is_success
+    assert client.get(url).json()["items"][0]["deleted"]
+
+
 def test_legacy_snapshot_and_external_card_removal(tmp_path):
     ws = Workspace(tmp_path, mock=True)
     atomic(

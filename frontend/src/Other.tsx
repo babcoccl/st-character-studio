@@ -32,6 +32,8 @@ export function Settings({ ctx }: { ctx: Context }) {
   async function save(settings: Row) {
     const next = await api("system/config", "PUT", settings);
     set(next);
+    if (next.cards_dir !== ctx.cfg.cards_dir)
+      ctx.selectBatch({ id: "", character: "" });
     ctx.dirty(false);
     await ctx.refresh();
     notify("Settings saved and connections checked");

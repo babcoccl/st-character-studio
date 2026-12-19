@@ -654,7 +654,9 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
         )
         if not enabled
     ]
-    job.update(items=items, requested=request.count, skipped=skipped)
+    job.update(
+        items=items, requested=request.count, skipped=skipped, roster_id=cards.roster_id(cfg)
+    )
     prev_seeds: dict[str, str] = {}
     catalog = pass4_presets(ws.mock)
     pmap = {p["id"]: p for p in catalog}
@@ -680,6 +682,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
         snapshot = dict(
             batch_id=job["job_id"],
             job_id=job["job_id"],
+            roster_id=job["roster_id"],
             status=status,
             started=started,
             updated=datetime.now(timezone.utc).isoformat(),

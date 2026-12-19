@@ -204,9 +204,11 @@ def create_app(workspace=None):
         return tweaks.apply(ws, key)
 
     @app.delete("/api/characters/{key}")
-    def delete_character(key: str):
-        cfg = ws.cfg
+    def delete_character(key: str, batch_id: str | None = None):
         with LOCK:
+            cfg = ws.cfg
+            if batch_id is not None:
+                batches.member(ws, batch_id, key)
             saved = cards.read(cfg, key)
             avatar_path = cards.avatar(cfg, saved)
             json_path = cards.child(cfg.cards_dir, key + ".json")
@@ -448,12 +450,14 @@ def create_app(workspace=None):
 
     @app.get("/api/drafter/batch/latest")
     def batch_latest():
+        roster_id = cards.roster_id(ws.cfg)
         active = next(
             (
                 j
                 for j in jobs.values()
                 if j["resource"] == "drafter:batch"
                 and j["status"] in ("pending", "running")
+                and j.get("roster_id", roster_id) == roster_id
             ),
             None,
         )

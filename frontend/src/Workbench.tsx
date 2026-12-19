@@ -153,7 +153,10 @@ export function Workbench({
     setPending(item.name);
     try {
       if (remove) {
-        await api("characters/" + enc(item.name), "DELETE");
+        await api(
+          "characters/" + enc(item.name) + "?batch_id=" + enc(id),
+          "DELETE",
+        );
         if (item.name === character) ctx.dirty(false);
         notify(`Deleted ${item.name} from the roster`);
       } else {

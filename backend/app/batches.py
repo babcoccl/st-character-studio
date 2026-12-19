@@ -27,30 +27,38 @@ def _read(path):
 
 
 def latest(ws):
-    return _read(ws.data / "batch_latest.json")
+    batch = _read(ws.data / "batch_latest.json")
+    if batch and batch.get("roster_id") == cards.roster_id(ws.cfg):
+        return batch
+    return max(_archives(ws), key=lambda b: b.get("started", ""), default=None)
 
 
 def load(ws, batch_id):
     batch = _read(_path(ws, batch_id))
-    if not batch:
+    if not batch or batch.get("roster_id") != cards.roster_id(ws.cfg):
         raise HTTPException(404, "Batch not found")
     return batch
 
 
 def archive_latest(ws):
-    # A pre-workbench installation has a single snapshot. Copy it before the next run.
-    batch = latest(ws)
+    # Bind the single pre-workbench snapshot to the Cards folder on first open.
+    latest_path = ws.data / "batch_latest.json"
+    batch = _read(latest_path)
     if batch:
+        if "roster_id" not in batch:
+            batch["roster_id"] = cards.roster_id(ws.cfg)
+            atomic(latest_path, batch)
         path = _path(ws, batch["batch_id"])
         if not path.exists():
             atomic(path, batch)
 
 
 def _archives(ws):
+    roster_id = cards.roster_id(ws.cfg)
     for path in (ws.data / "batch_runs").glob("*.json"):
         if not path.is_symlink():
             batch = _read(path)
-            if batch:
+            if batch and batch.get("roster_id") == roster_id:
                 yield batch
 
 
@@ -72,14 +80,17 @@ def persist(ws, batch):
         _write(ws, batch, True)
 
 
+def member(ws, batch_id, name):
+    batch = load(ws, batch_id)
+    for item in batch["items"]:
+        if item["name"] == name and _exists(ws, item):
+            return batch, item
+    raise HTTPException(404, "Character unavailable in this batch")
+
+
 def set_kept(ws, batch_id, name, kept):
     with LOCK:
-        batch = load(ws, batch_id)
-        item = next(
-            (i for i in batch["items"] if i["name"] == name and _exists(ws, i)), None
-        )
-        if not item:
-            raise HTTPException(404, "Character unavailable in this batch")
+        batch, item = member(ws, batch_id, name)
         item["kept"] = kept
         _write(ws, batch, (latest(ws) or {}).get("batch_id") == batch_id)
 
