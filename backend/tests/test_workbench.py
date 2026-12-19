@@ -138,7 +138,7 @@ def test_live_progress_keep_and_stop_survive_next_snapshot(studio):
 
 
 def test_failed_grade_keeps_saved_character_available_for_retry(studio, monkeypatch):
-    _, client = studio
+    ws, client = studio
 
     async def fail(*args):
         raise ValueError("Judge unavailable")
@@ -148,6 +148,9 @@ def test_failed_grade_keeps_saved_character_available_for_retry(studio, monkeypa
     item = client.get("/api/drafter/batch/latest").json()["latest"]["items"][0]
     assert item["error"] == "Judge unavailable"
     assert item["exists"] and not item["deleted"] and item["grade_count"] == 0
+    (ws.cfg.cards_dir / (item["name"] + ".json")).unlink()
+    removed = client.get("/api/drafter/batch/latest").json()["latest"]["items"][0]
+    assert removed["deleted"] and not removed["exists"]
 
 
 def check_avatar(ws, key, source):

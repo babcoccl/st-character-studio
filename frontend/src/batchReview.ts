@@ -20,7 +20,9 @@ export type BatchItem = {
 export function status(item: BatchItem) {
   if (item.deleted) return "Deleted";
   if (item.kept) return "Kept";
-  return item.status === "failed" ? "Failed" : "Ready";
+  return item.status === "failed" && item.latest_overall == null
+    ? "Failed"
+    : "Ready";
 }
 
 export function rankBatch(items: BatchItem[], sort: string, filter: string) {

@@ -317,7 +317,9 @@ export function Workbench({
                     </button>
                   </div>
                 )}
-                {item.error && <small className="error">{item.error}</small>}
+                {label === "Failed" && (
+                  <small className="error">{item.error}</small>
+                )}
               </article>
             );
           })}

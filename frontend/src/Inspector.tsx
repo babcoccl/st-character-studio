@@ -324,15 +324,21 @@ export function Inspector({
                       <MessageSquareText /> Playtest transcript ·{" "}
                       {report.turns.length} turns
                     </summary>
+                    <button
+                      className="flat"
+                      onClick={() => ctx.openFromBatch(2, name, report.id)}
+                    >
+                      <ArrowUpRight /> Compare in Grader
+                    </button>
                     <Transcript report={report} />
-                  </details>
-                  <details className="card-prose">
-                    <summary>Bio and first message</summary>
-                    <p>{card.data.description}</p>
-                    <p>{card.data.first_mes}</p>
                   </details>
                 </>
               )}
+              <details className="card-prose">
+                <summary>Bio and first message</summary>
+                <p>{card.data.description}</p>
+                <p>{card.data.first_mes}</p>
+              </details>
             </>
           )}
         </div>

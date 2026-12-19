@@ -75,8 +75,10 @@ def persist(ws, batch):
 def set_kept(ws, batch_id, name, kept):
     with LOCK:
         batch = load(ws, batch_id)
-        item = next((i for i in batch["items"] if i["name"] == name), None)
-        if not item or item.get("deleted") or not _exists(ws, item):
+        item = next(
+            (i for i in batch["items"] if i["name"] == name and _exists(ws, i)), None
+        )
+        if not item:
             raise HTTPException(404, "Character unavailable in this batch")
         item["kept"] = kept
         _write(ws, batch, (latest(ws) or {}).get("batch_id") == batch_id)
@@ -88,14 +90,18 @@ def mark_deleted(ws, key):
         latest_id = (latest(ws) or {}).get("batch_id")
         for batch in _archives(ws):
             for item in batch["items"]:
-                if item["name"] == key and not item.get("deleted"):
+                if item["name"] == key and _saved(item) and not item.get("deleted"):
                     item.update(deleted=True, kept=False)
                     _write(ws, batch, latest_id == batch["batch_id"])
                     break
 
 
+def _saved(item):
+    return item.get("saved", item["status"] == "completed")
+
+
 def _exists(ws, item):
-    if not item.get("saved", item["status"] == "completed"):
+    if item.get("deleted") or not _saved(item):
         return False
     return cards.child(ws.cfg.cards_dir, cards.safe(item["name"]) + ".json").is_file()
 
@@ -111,15 +117,12 @@ def hydrate(ws, batch, grades=None):
     if grades is None:
         grades = _grades(ws)
     for item in batch["items"]:
-        exists = not item.get("deleted") and _exists(ws, item)
-        deleted = bool(
-            item.get("deleted") or (item["status"] == "completed" and not exists)
-        )
+        exists = _exists(ws, item)
         runs = grades[item["name"]] if exists else []
         newest = runs[0] if runs else {}
         item.update(
             exists=exists,
-            deleted=deleted,
+            deleted=bool(item.get("deleted") or (_saved(item) and not exists)),
             kept=exists and bool(item.get("kept")),
             initial_overall=item.get("overall"),
             initial_run_id=item.get("run_id"),

@@ -74,5 +74,6 @@ test("review decisions filter independently of grades", () => {
   expect(rankBatch(rows, "highest", "Kept")).toEqual([kept]);
   expect(rankBatch(rows, "highest", "Deleted")).toEqual([deleted]);
   expect(rankBatch(rows, "highest", "Failed")).toEqual([failedGrade]);
+  expect(status({ ...failedGrade, latest_overall: 84 })).toBe("Ready");
   expect(status(rows[3])).toBe("Ready");
 });
