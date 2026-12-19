@@ -322,6 +322,21 @@ def sync(cfg, key, raw=None):
         atomic(dest, embed(dest.read_bytes() if raw is None else raw, card))
 
 
+def save_and_sync(cfg, key, card):
+    with LOCK:
+        path = child(cfg.cards_dir, safe(key) + ".json")
+        if not path.is_file():
+            raise HTTPException(404, "Card not found")
+        previous = path.read_bytes()
+        saved = save(cfg, key, card)
+        try:
+            sync(cfg, key)
+        except Exception:
+            atomic(path, previous)
+            raise
+        return saved
+
+
 def traits(card):
     d = card["data"]
     v = visual(card)

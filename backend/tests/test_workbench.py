@@ -1,10 +1,11 @@
+import base64
 import json
 import time
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import llm
+from app import cards, comfy, llm
 from app.config import Workspace, atomic
 from app.main import create_app
 from test_batch import wait_job
@@ -147,3 +148,161 @@ def test_failed_grade_keeps_saved_character_available_for_retry(studio, monkeypa
     item = client.get("/api/drafter/batch/latest").json()["latest"]["items"][0]
     assert item["error"] == "Judge unavailable"
     assert item["exists"] and not item["deleted"] and item["grade_count"] == 0
+
+
+def check_avatar(ws, key, source):
+    expected = cards.canonical(cards.read(ws.cfg, key))
+    png = cards.avatar(ws.cfg, expected).read_bytes()
+    chunks = list(cards.chunks(png))
+    assert [chunk for kind, _, chunk in chunks if kind == b"IDAT"] == [
+        chunk for kind, _, chunk in cards.chunks(source) if kind == b"IDAT"
+    ]
+    for label, version in ((b"chara", "2"), (b"ccv3", "3")):
+        (payload,) = [
+            data.partition(b"\0")[2]
+            for kind, data, _ in chunks
+            if kind == b"tEXt" and data.startswith(label + b"\0")
+        ]
+        assert json.loads(base64.b64decode(payload)) == dict(
+            expected, spec=f"chara_card_v{version}", spec_version=version + ".0"
+        )
+
+
+def test_portrait_preview_live_overrides_and_lossless_apply(studio, monkeypatch):
+    ws, client = studio
+    url = "/api/characters/Elena"
+    original = client.get(url).json()
+    avatar = client.get(url + "/avatar").content
+    rendered = []
+    render = comfy.render
+
+    async def capture(*args, **kwargs):
+        rendered.append((args, kwargs))
+        return await render(*args, **kwargs)
+
+    monkeypatch.setattr(comfy, "render", capture)
+    response = client.post(
+        url + "/portrait/preview",
+        json=dict(
+            visual_profile=dict(
+                core_visual="Short silver hair", body_signature="Broad shoulders"
+            ),
+            wardrobe_profile=dict(
+                outfits=[dict(top="Red jacket", bottom="Blue jeans")]
+            ),
+            seed=0,
+        ),
+    )
+    assert response.is_success, response.text
+    preview = response.json()
+    args, kwargs = rendered[0]
+    assert args[1:4] == (True, "Elena", "portrait")
+    assert "Short silver hair, Broad shoulders" in args[4]
+    assert "Red jacket and Blue jeans" in args[4]
+    assert args[5] == preview["seed"] == 0 and args[6] == comfy.Render()
+    assert kwargs == {"face_hint": "Short silver hair"}
+    temp = ws.data / "portraits" / "Elena_preview.png"
+    png = client.get(preview["preview_url"]).content
+    assert temp.read_bytes() == png
+    assert client.get(url).json() == original
+    assert client.get(url + "/avatar").content == avatar
+    # Apply must embed the most recently saved card, never the render overrides.
+    original["data"]["description"] = "Updated after rendering"
+    assert client.put(url, json=original).is_success
+    assert client.post(
+        url + "/portrait/apply", params={"version": preview["version"]}
+    ).is_success
+    assert not temp.exists()
+    assert client.post(url + "/portrait/apply").status_code == 404
+    check_avatar(ws, "Elena", png)
+    assert (
+        client.get(url).json()["data"]["extensions"]["visual_profile"]
+        == original["data"]["extensions"]["visual_profile"]
+    )
+
+
+def test_portrait_reroll_stale_preview_and_discard(studio):
+    ws, client = studio
+    url = "/api/characters/Elena/portrait"
+    avatar = (ws.cfg.st_chars_dir / "Elena.png").read_bytes()
+    first = client.post(url + "/preview").json()
+    second = client.post(url + "/preview", json=dict(seed=42)).json()
+    assert second["version"] != first["version"]
+    assert (
+        client.post(url + "/apply", params={"version": first["version"]}).status_code
+        == 409
+    )
+    assert client.delete(first["preview_url"]).status_code == 409
+    assert client.delete(second["preview_url"]).is_success
+    assert client.get(second["preview_url"]).status_code == 404
+    assert (ws.cfg.st_chars_dir / "Elena.png").read_bytes() == avatar
+    assert client.post(url + "/preview", json=dict(seed=-1)).status_code == 422
+    assert client.post("/api/characters/bad%5Cpath/portrait/preview").status_code == 400
+
+
+def test_surgical_tweak_revert_after_restart_preserves_later_edits(studio):
+    ws, client = studio
+    url = "/api/characters/Elena"
+    (uid,) = run(client, "grader/run", characters=["Elena"], persona="Witty", turns=4)
+    proposal = client.post(f"/api/grader/runs/{uid}/tweak", json={}).json()
+    changes = proposal["proposed_changes"]
+    card = client.get(url).json()
+    before = card["data"]["post_history_instructions"]
+    avatar = client.get(url + "/avatar").content
+    applied = client.post(url + "/apply-tweak", json=dict(changes=changes))
+    assert applied.json() == dict(can_revert=True, tweak_rounds=1)
+    check_avatar(ws, "Elena", avatar)
+    changed = client.get(url).json()
+    assert changed["data"]["post_history_instructions"] == changes[0]["after"] != before
+    assert (
+        client.post(url + "/apply-tweak", json=dict(changes=changes)).status_code == 409
+    )
+    changed["data"]["description"] = "An independent revision"
+    assert client.put(url + "?sync_png=true", json=changed).is_success
+    with TestClient(create_app(ws)) as restarted:
+        assert next(
+            row
+            for row in restarted.get("/api/characters").json()
+            if row["name"] == "Elena"
+        )["can_revert"]
+        undo = restarted.post(url + "/revert-tweak")
+        assert undo.json() == dict(can_revert=False, tweak_rounds=0)
+        restored = restarted.get(url).json()
+        assert restored["data"]["post_history_instructions"] == before
+        assert restored["data"]["description"] == "An independent revision"
+        check_avatar(ws, "Elena", avatar)
+        assert restarted.post(url + "/revert-tweak").status_code == 409
+
+
+def test_tweak_sync_failure_preserves_json_and_undo(studio, monkeypatch):
+    ws, client = studio
+    url = "/api/characters/Elena"
+    edit = dict(
+        path="data.description",
+        before=client.get(url).json()["data"]["description"],
+        after="First edit",
+    )
+    assert client.post(url + "/apply-tweak", json=dict(changes=[edit])).is_success
+    assert (
+        client.post(
+            url + "/apply-tweak", json=dict(changes=[dict(edit, path="data.name")])
+        ).status_code
+        == 422
+    )
+    saved = (ws.cfg.cards_dir / "Elena.json").read_bytes()
+    next_edit = dict(edit, before="First edit", after="Second edit")
+
+    def fail_sync(*args):
+        raise OSError("Avatar busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cards, "sync", fail_sync)
+        assert (
+            client.post(
+                url + "/apply-tweak", json=dict(changes=[next_edit])
+            ).status_code
+            == 422
+        )
+        assert (ws.cfg.cards_dir / "Elena.json").read_bytes() == saved
+    assert client.post(url + "/revert-tweak").is_success
+    assert client.get(url).json()["data"]["description"] == edit["before"]
