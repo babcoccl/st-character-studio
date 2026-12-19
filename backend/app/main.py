@@ -438,11 +438,14 @@ def create_app(workspace=None):
     def drafter_presets():
         return draft.pass4_presets(ws.mock)
 
+    def batch_resource(cfg):
+        return "drafter:batch:" + cards.roster_id(cfg)
+
     @app.post("/api/drafter/batch")
     async def batch_start(request: draft.BatchRequest):
         cfg = ws.cfg
         started = start(
-            "drafter:batch",
+            batch_resource(cfg),
             draft.batch_total_steps(request),
             lambda j: draft.batch_generate(ws, cfg, request, j),
         )
@@ -450,14 +453,12 @@ def create_app(workspace=None):
 
     @app.get("/api/drafter/batch/latest")
     def batch_latest():
-        roster_id = cards.roster_id(ws.cfg)
+        resource = batch_resource(ws.cfg)
         active = next(
             (
                 j
                 for j in jobs.values()
-                if j["resource"] == "drafter:batch"
-                and j["status"] in ("pending", "running")
-                and j.get("roster_id", roster_id) == roster_id
+                if j["resource"] == resource and j["status"] in ("pending", "running")
             ),
             None,
         )

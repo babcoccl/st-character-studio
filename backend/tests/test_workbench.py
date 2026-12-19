@@ -243,6 +243,33 @@ def test_legacy_snapshot_and_external_card_removal(tmp_path):
         assert item["deleted"] and not item["exists"]
 
 
+def test_batch_launch_and_stop_follow_the_selected_cards_folder(studio):
+    ws, client = studio
+    original = ws.cfg
+    other = other_roster(ws)
+    latest = "/api/drafter/batch/latest"
+    options = dict(count=3, run_portrait=False, run_grader=False)
+    first = start(client, "drafter/batch", **options)
+    assert client.get(latest).json()["active_job"]["job_id"] == first
+    assert client.post("/api/drafter/batch", json=options).status_code == 409
+
+    ws.cfg = other
+    assert client.get(latest).json()["active_job"] is None
+    second = start(client, "drafter/batch", **options)
+    assert client.get(latest).json()["active_job"]["job_id"] == second
+    ws.cfg = original
+    assert client.get(latest).json()["active_job"]["job_id"] == first
+    assert client.post("/api/jobs/" + first + "/cancel").is_success
+    ws.cfg = other
+    assert wait_job(client, first)["result"]["cancelled"]
+    assert not wait_job(client, second)["result"]["cancelled"]
+    for cfg, uid in [(original, first), (other, second)]:
+        ws.cfg = cfg
+        batch = client.get(latest).json()["latest"]
+        assert batch["batch_id"] == uid
+        assert all(item["exists"] for item in batch["items"])
+
+
 def test_live_progress_keep_and_stop_survive_next_snapshot(studio):
     _, client = studio
     uid = start(client, "drafter/batch", count=3, run_portrait=False, run_grader=False)

@@ -730,6 +730,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                     previous=prev_seeds,
                     count=1,
                 ),
+                cfg=cfg,
             )
             seeds = roll_res["rolls"][0]["seeds"]
             prev_seeds = seeds
