@@ -74,6 +74,13 @@ test("input is immutable, actions fire only on demand and reset next chat", () =
   expect(fired.campaign.familiarity).toBe(5);
 });
 
+test("later milestones cannot bypass an unmet tier", () => {
+  const milestones = [0, 90, 65, 100, 125, 155, 190].map((at) => ({ at }));
+  const state = initial();
+  state.scene.heat = 70;
+  expect(stepTurn(state, { escalation_profile: { milestones } }, neutral).scene.tier).toBe(1);
+});
+
 test("repeated tags scale down then recover after six turns", () => {
   let s = initial();
   for (const gain of [5, 3.5, 2, 0.75, 0.75]) {

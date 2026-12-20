@@ -224,9 +224,13 @@ def step_turn(state, profile, classification):
         else 1
     )
     scene["heat"] = rounded(
-        clamp(scene["heat"] + delta["heat"] * gain * brake, 0, tiers[6])
+        clamp(scene["heat"] + delta["heat"] * gain * brake, 0, max(0, *tiers))
     )
-    scene["tier"] = max(1, sum(scene["heat"] >= at for at in tiers))
+    scene["tier"] = 1
+    for at in tiers[1:]:
+        if scene["heat"] < at:
+            break
+        scene["tier"] += 1
     impact = 0
     for key in bond:
         amount = delta.get(key, 0)

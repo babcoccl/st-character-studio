@@ -237,9 +237,13 @@ export function stepTurn(state, profile, classification) {
       ? 0.75
       : 1;
   scene.heat = round(
-    clamp(scene.heat + delta.heat * gain * brake, 0, tiers[6]),
+    clamp(scene.heat + delta.heat * gain * brake, 0, Math.max(0, ...tiers)),
   );
-  scene.tier = Math.max(1, tiers.filter((at) => scene.heat >= at).length);
+  scene.tier = 1;
+  for (const at of tiers.slice(1)) {
+    if (scene.heat < at) break;
+    scene.tier++;
+  }
   let impact = 0;
   for (const key of Object.keys(bond)) {
     const amount = delta[key] ?? 0;
