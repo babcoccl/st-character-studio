@@ -153,6 +153,23 @@ def test_gallery_lifecycle(studio, monkeypatch):
     assert not (ws.data / "casting/elena").exists()
 
 
+def test_batch_grades_saved_character_when_lookbook_fails(studio, monkeypatch):
+    _, client = studio
+    render = comfy.render
+
+    async def portraits_only(*args, **kwargs):
+        if args[3] == "stage1":
+            raise ValueError("ReActor unavailable")
+        return await render(*args, **kwargs)
+
+    monkeypatch.setattr(comfy, "render", portraits_only)
+    batch = run(client, "drafter/batch", count=1, wardrobe_source="catalog")
+    item = batch["items"][0]
+    assert item["status"] == "completed"
+    assert item["run_id"] and item["overall"] is not None
+    assert "ReActor unavailable" in item["error"]
+
+
 @pytest.mark.parametrize("mode,looks", [("during_batch", 2), ("after_face_pick", 0)])
 def test_batch_catalog(studio, mode, looks):
     ws, client = studio

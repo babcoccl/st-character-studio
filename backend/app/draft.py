@@ -988,6 +988,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 commit_card(cfg, card, raw)
                 saved = True
 
+            lookbook_error = None
             if request.run_portrait:
                 await casting.generate_faces(
                     ws,
@@ -1001,8 +1002,18 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 size = len(card["data"]["extensions"]["wardrobe_profile"]["outfits"])
                 ids = list(range(min(size, request.batch_looks)))
                 if ids:
-                    await casting.generate_outfit_previews(ws, cfg, char_name, ids, job)
-                job["current"] += request.batch_looks - len(ids)
+                    try:
+                        await casting.generate_outfit_previews(
+                            ws, cfg, char_name, ids, job
+                        )
+                    except Exception as exc:
+                        # The card and avatar are saved. Grading can proceed independently.
+                        detail = str(exc)[:400] or type(exc).__name__
+                        lookbook_error = f"Lookbook incomplete: {detail}"
+                        job["logs"].append(
+                            f"{label_prefix} {char_name} · {lookbook_error}"
+                        )
+                job["current"] = char_start_step + 4 + request.face_count + request.batch_looks
             else:
                 commit(None)
             lint_warnings = cards.lint(cfg, cards.read(cfg, char_name))
@@ -1050,7 +1061,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 run_id=run_id,
                 lint=len(lint_warnings),
                 elapsed_sec=elapsed_sec,
-                error=None,
+                error=lookbook_error,
             )
             items.append(entry)
             score_txt = f"score {overall}" if overall is not None else "ungraded"

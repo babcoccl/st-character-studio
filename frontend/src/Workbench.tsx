@@ -330,9 +330,10 @@ export function Workbench({
                     </button>
                   </div>
                 )}
-                {label === "Failed" && (
-                  <small className="error">{item.error}</small>
-                )}
+                {item.error &&
+                  (label === "Failed" || item.status === "completed") && (
+                    <small className="error">{item.error}</small>
+                  )}
               </article>
             );
           })}
