@@ -361,13 +361,14 @@ def roster(cfg):
             continue
 
 
-def save(cfg, key, card, create=False):
+def save(cfg, key, card, create=False, *, replace=False):
     with LOCK:
         path = child(cfg.cards_dir, safe(key) + ".json")
         if path.exists():
             if create:
                 raise HTTPException(409, "Name already exists")
-            card = overlay(read(cfg, key), card)
+            if not replace:
+                card = overlay(read(cfg, key), card)
         if card["data"]["name"] != key:
             raise HTTPException(409, "Name must match the card filename")
         Card.model_validate(card)
@@ -441,13 +442,13 @@ def sync(cfg, key, raw=None):
         atomic(dest, embed(dest.read_bytes() if raw is None else raw, card))
 
 
-def save_and_sync(cfg, key, card):
+def save_and_sync(cfg, key, card, *, replace=False):
     with LOCK:
         path = child(cfg.cards_dir, safe(key) + ".json")
         if not path.is_file():
             raise HTTPException(404, "Card not found")
         previous = path.read_bytes()
-        saved = save(cfg, key, card)
+        saved = save(cfg, key, card, replace=replace)
         try:
             sync(cfg, key)
         except Exception:

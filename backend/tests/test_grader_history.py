@@ -1,0 +1,208 @@
+import base64
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import cards, llm
+from app.config import Workspace, atomic
+from app.main import create_app
+from test_workbench import other_roster, run
+
+RUNS = "/api/grader/runs"
+UNDO = "/api/characters/Elena/undo-restore"
+
+
+@pytest.fixture
+def studio(tmp_path):
+    ws = Workspace(tmp_path, mock=True)
+    with TestClient(create_app(ws)) as client:
+        yield ws, client
+
+
+def grade(client, name="Elena"):
+    (uid,) = run(
+        client,
+        "grader/run",
+        characters=[name],
+        persona="Witty",
+        turns=2,
+        relationship="fresh",
+    )
+    return uid
+
+
+def test_input_captured_before_first_turn_and_legacy_reports(studio, monkeypatch):
+    ws, client = studio
+    original = cards.canonical(cards.read(ws.cfg, "Elena"))
+    ask = llm.ask
+
+    async def edit_during_grade(*args):
+        cards.save(ws.cfg, "Elena", {"data": {"description": "Changed during grading"}})
+        return await ask(*args)
+
+    monkeypatch.setattr(llm, "ask", edit_during_grade)
+    uid = grade(client)
+    url = f"{RUNS}/{uid}"
+    path = ws.data / "grader_snapshots" / f"{uid}.json"
+    assert json.loads(path.read_bytes()) == original
+    assert client.get(url).json()["has_snapshot"]
+    (row,) = client.get(RUNS).json()
+    assert row["exists"] and row["has_snapshot"] and "data" not in row
+    assert (row["persona"], row["relationship_mode"], row["turns_count"]) == (
+        "Witty",
+        "fresh",
+        2,
+    )
+    path.unlink()
+    assert not client.get(RUNS).json()[0]["has_snapshot"]
+    assert not client.get(url).json()["has_snapshot"]
+    assert client.get(url + "/card-diff").status_code == 404
+    assert client.post(url + "/restore").status_code == 404
+    assert client.delete(url).is_success
+
+
+def test_diff_restore_exact_json_preserve_current_portrait_and_undo(studio):
+    ws, client = studio
+    uid = grade(client)
+    url = f"{RUNS}/{uid}"
+    original = cards.canonical(cards.read(ws.cfg, "Elena"))
+    assert client.get(url + "/card-diff").json()["identical"]
+    changes = cards.read(ws.cfg, "Elena")
+    data = changes["data"]
+    data.update(
+        description="An art restorer.",
+        first_mes="Welcome.",
+        alternate_greetings=["Hello!"],
+    )
+    data["extensions"]["escalation_profile"]["takeover_style"] = "Invite questions"
+    data["extensions"]["later_field"] = {"added": True}
+    cards.visual(changes)["avatar_file"] = "new.png"
+    portrait = cards.avatar(ws.cfg, changes)
+    Image.new("RGB", (20, 25), "navy").save(portrait)
+    current = cards.save_and_sync(ws.cfg, "Elena", changes)
+    other = grade(client)
+    diff = client.get(url + "/card-diff").json()
+    fields = {c["path"]: c for c in diff["changes"]}
+    assert not diff["identical"]
+    assert fields["data.description"]["before"] == data["description"]
+    assert fields["data.description"]["after"] == original["data"]["description"]
+    assert "data.extensions.escalation_profile.takeover_style" in fields
+    assert "data.extensions.visual_profile" not in fields
+    assert not client.get(url + "/card-diff", params={"against": other}).json()[
+        "identical"
+    ]
+    assert client.post(url + "/restore?revision=stale").status_code == 409
+    assert client.post(
+        url + "/restore", params={"revision": diff["revision"]}
+    ).json() == dict(
+        restored="Elena",
+        from_run_id=uid,
+        changed_count=len(fields),
+        can_undo_restore=True,
+    )
+
+    def verify(expected):
+        assert json.loads((ws.cfg.cards_dir / "Elena.json").read_bytes()) == expected
+        with Image.open(portrait) as image:
+            assert image.size == (20, 25) and image.getpixel((0, 0)) == (0, 0, 128)
+            assert json.loads(base64.b64decode(image.info["chara"])) == expected
+
+    cards.visual(original)["avatar_file"] = "new.png"
+    verify(original)
+    assert (ws.data / "grader_snapshots" / "pre_restore_Elena.json").is_file()
+    assert client.delete(url).is_success
+    assert client.post(UNDO).is_success
+    verify(current)
+    assert client.post(UNDO).status_code == 404
+
+
+def test_missing_character_roster_scope_and_failed_sync(studio):
+    ws, client = studio
+    uid = grade(client)
+    url = f"{RUNS}/{uid}"
+    cfg = ws.cfg
+    ws.cfg = other_roster(ws)
+    assert client.post(url + "/restore").status_code == 404
+    assert client.delete(url).status_code == 404
+    ws.cfg = cfg
+    card = cards.save(cfg, "Elena", {"data": {"description": "Newer text"}})
+    cards.avatar(cfg, card).write_bytes(b"broken png")
+    assert client.post(url + "/restore").status_code == 422
+    assert cards.read(cfg, "Elena")["data"]["description"] == "Newer text"
+    assert client.post(UNDO).status_code == 404
+    assert client.delete("/api/characters/Elena").is_success
+    assert client.post(url + "/restore").status_code == 404
+    assert client.get(url + "/card-diff").status_code == 404
+    assert client.delete(url).is_success
+    assert not (ws.data / "grader_snapshots" / f"{uid}.json").exists()
+    assert client.get(url).status_code == 404
+
+
+def test_cleanup_modes_and_preview(studio):
+    ws, client = studio
+    best, middle, latest = [grade(client) for _ in range(3)]
+    orphan = grade(client, "Julian")
+    assert client.delete("/api/characters/Julian").is_success
+    path = ws.data / "grader_runs" / f"{best}.json"
+    atomic(path, dict(json.loads(path.read_bytes()), overall=100))
+    url = RUNS + "/cleanup"
+    body = dict(mode="keep_latest", keep_per_character=1, character="Elena")
+    for invalid in (0, 21):
+        assert (
+            client.post(url, json=dict(body, keep_per_character=invalid)).status_code
+            == 422
+        )
+    preview = client.post(url, json=dict(body, dry_run=True)).json()
+    assert preview == dict(deleted_count=1, deleted_ids=[middle], kept_count=3)
+    assert len(llm.runs(ws)) == 4
+    assert client.post(url, json=dict(body, expected_ids=[best])).status_code == 409
+    assert client.post(url, json=body).json() == preview
+    assert client.post(url, json=dict(body, preserve_best=False)).json()[
+        "deleted_ids"
+    ] == [best]
+    assert client.post(url, json={"mode": "orphaned"}).json()["deleted_ids"] == [orphan]
+    assert (
+        client.post(url, json={"mode": "selected", "run_ids": [latest, latest]}).json()[
+            "kept_count"
+        ]
+        == 0
+    )
+    assert not list((ws.data / "grader_snapshots").glob("*.json"))
+    assert client.get("/api/characters/Elena").is_success
+
+
+def test_pruned_original_still_allows_replay(studio):
+    _, client = studio
+    first = grade(client)
+    scenario = client.get(f"{RUNS}/{first}").json()["scenario"]
+    (second,) = run(client, "grader/run", **dict(scenario, replay_of=first))
+    assert client.delete(f"{RUNS}/{first}").is_success
+    report = client.get(f"{RUNS}/{second}").json()
+    assert report["replay_source"] == second
+    run(client, "grader/run", **dict(scenario, replay_of=report["replay_source"]))
+
+
+def test_batch_hydration_after_pruning(studio):
+    ws, client = studio
+    batch = run(client, "drafter/batch", count=1, run_portrait=False)
+    item = batch["items"][0]
+    url = "/api/drafter/batches/" + batch["batch_id"]
+
+    def hydrated():
+        return client.get(url).json()["items"][0]
+
+    newer = grade(client, item["name"])
+    assert hydrated()["latest_run_id"] == newer
+    assert client.post(
+        RUNS + "/cleanup", json={"mode": "selected", "run_ids": [newer]}
+    ).is_success
+    assert hydrated()["latest_run_id"] == item["run_id"]
+    assert client.delete(RUNS + "/" + item["run_id"]).is_success
+    result = hydrated()
+    assert result["grade_count"] == 0 and result["latest_run_id"] is None
+    assert (
+        result["latest_overall"] == item["overall"]
+        and result["latest_scores"] == item["scores"]
+    )

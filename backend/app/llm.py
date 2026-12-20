@@ -10,9 +10,9 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, Field
 
-from . import bond_engine as bond, cards
+from . import bond_engine as bond, cards, grader_history
 from .cards import TIERS, child, safe
-from .config import atomic, local_prompts
+from .config import LOCK, local_prompts
 from .services import llm_provider
 
 WEIGHTS = dict(voice=0.25, pacing=0.25, initiative=0.20, craft=0.15, taste=0.15)
@@ -396,7 +396,9 @@ async def classify(ws, cfg, profile, history, index):
 
 async def grade(ws, cfg, key, scenario, job):
     started = datetime.now(timezone.utc).isoformat()
-    d = cards.read(cfg, key)["data"]
+    with LOCK:
+        card = cards.canonical(cards.read(cfg, key))
+    d = card["data"]
     rules = preferences(
         cfg.preferences_path, key, d.get("tags", []) + [d.get("genre", "")]
     )
@@ -416,7 +418,8 @@ async def grade(ws, cfg, key, scenario, job):
         relationship = dict(
             ext["relationship_profile"], escalation_profile=ext["escalation_profile"]
         )
-        state, lifetime = start_relationship(ws, cfg, key, scenario, relationship)
+        with LOCK:
+            state, lifetime = start_relationship(ws, cfg, key, scenario, relationship)
         known = set(state["campaign"]["discovered_preferences"])
         hidden = {p["id"] for p in relationship["preferences"] if p["hidden"]}
         unlocked = {}
@@ -580,7 +583,7 @@ async def grade(ws, cfg, key, scenario, job):
             unlocked=list(unlocked.values()),
             memories=formed,
         )
-    atomic(child(ws.data / "grader_runs", run_id + ".json"), report)
+    grader_history.record(ws, report, card)
     return run_id
 
 
@@ -615,10 +618,7 @@ def tweak_system_prompt(mock: bool = False) -> str:
 
 
 async def tweak_from_report(ws, cfg, run_id: str, request: TweakRequest) -> dict:
-    report_path = child(ws.data / "grader_runs", safe(run_id) + ".json")
-    if not report_path.is_file():
-        raise ValueError("Grader report not found")
-    report = json.loads(report_path.read_bytes())
+    report = grader_history.detail(ws, run_id)
     key = report["character"]
     card = cards.read(cfg, key)
     d = card["data"]
@@ -793,15 +793,4 @@ async def tweak_from_report(ws, cfg, run_id: str, request: TweakRequest) -> dict
 
 
 def runs(ws):
-    summaries = []
-    roster_id = cards.roster_id(ws.cfg)
-    for path in (ws.data / "grader_runs").glob("*.json"):
-        item = json.loads(path.read_bytes())
-        if item.get("roster_id", roster_id) != roster_id:
-            continue
-        summary = {
-            k: item[k] for k in ("id", "character", "created", "scores", "overall")
-        }
-        summary["started"] = item.get("started", item["created"])
-        summaries.append(summary)
-    return sorted(summaries, key=lambda r: r["created"], reverse=True)
+    return grader_history.summaries(ws)
