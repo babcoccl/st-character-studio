@@ -402,13 +402,16 @@ def chunks(raw):
     raise ValueError("Invalid PNG ending")
 
 
-def embed(raw, card):
+def embed(raw, card, *, v2_only=False):
     out = bytearray(raw[:8])
     for kind, data, chunk in chunks(raw):
         if kind == b"tEXt" and data.partition(b"\0")[0] in (b"chara", b"ccv3"):
             continue
         if kind == b"IEND":
-            for key, version in ((b"chara", "2"), (b"ccv3", "3")):
+            formats = [(b"chara", "2")]
+            if not v2_only:
+                formats.append((b"ccv3", "3"))
+            for key, version in formats:
                 payload = dict(
                     card, spec=f"chara_card_v{version}", spec_version=version + ".0"
                 )
