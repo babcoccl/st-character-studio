@@ -121,6 +121,25 @@ def test_diff_restore_exact_json_preserve_current_portrait_and_undo(studio):
     assert client.post(UNDO).status_code == 404
 
 
+def test_undo_survives_same_name_restore_in_another_roster(studio):
+    ws, client = studio
+    original = ws.cfg
+    other = other_roster(ws)
+    card = cards.read(original, "Elena")
+    cards.save(other, "Elena", card, create=True)
+    cards.sync(other, "Elena", cards.avatar(original, card).read_bytes())
+    for cfg in (original, other):
+        ws.cfg = cfg
+        uid = grade(client)
+        cards.save(cfg, "Elena", {"data": {"description": cfg.cards_dir.name}})
+        assert client.post(f"{RUNS}/{uid}/restore").is_success
+
+    for cfg in (original, other):
+        ws.cfg = cfg
+        assert client.post(UNDO).is_success
+        assert cards.read(cfg, "Elena")["data"]["description"] == cfg.cards_dir.name
+
+
 def test_missing_character_roster_scope_and_failed_sync(studio):
     ws, client = studio
     uid = grade(client)

@@ -21,7 +21,15 @@ def snapshot_path(ws, uid):
 
 
 def backup_path(ws, key):
-    return snapshot_path(ws, "pre_restore_" + cards.safe(key))
+    path = snapshot_path(ws, "pre_restore_" + cards.safe(key))
+    roster = cards.roster_id(ws.cfg)
+    scoped = cards.child(cards.child(path.parent, roster), path.name)
+    # Keep the standard backup location unless another roster owns it.
+    if scoped.is_file() or (
+        path.is_file() and json.loads(path.read_bytes()).get("roster_id") != roster
+    ):
+        return scoped
+    return path
 
 
 def record(ws, report, card):
