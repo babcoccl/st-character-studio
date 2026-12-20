@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Execution, Refine } from "./Refine";
+import { WardrobeCatalog } from "./WardrobeCatalog";
 import { Batch } from "./Batch";
 import { ProviderPanel, PoolEditor } from "./Providers";
 import { Wildcards } from "./Wildcards";
@@ -71,6 +72,7 @@ export function Settings({ ctx }: { ctx: Context }) {
               />
             ))}
           </fieldset>
+          <WardrobeCatalog label="Browse wardrobe catalog" />
         </section>
         <section className="panel stack">
           <h3>

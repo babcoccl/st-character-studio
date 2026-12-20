@@ -1,5 +1,6 @@
 import asyncio
 import io
+import re
 
 import httpx
 from PIL import Image, ImageStat
@@ -32,17 +33,39 @@ EDITORIAL_BEAUTY_SUFFIX = (
 )
 
 
+def format_outfit(outfit: dict) -> str:
+    top, bottom, shoes = (
+        str(outfit.get(k) or "").strip() for k in ("top", "bottom", "footwear")
+    )
+    if re.match(r"^n/?a\b|^none$", bottom, re.I):
+        bottom = ""
+    return " and ".join(filter(None, (top, bottom, shoes)))
+
+
+def outfit_lookbook_prompt(card, outfit: dict, index: int) -> str:
+    visual = card["data"]["extensions"]["visual_profile"]
+    subject = ", ".join(
+        filter(None, (visual.get("core_visual"), visual.get("body_signature")))
+    )
+    framing = (
+        "35mm full-body head-to-toe shot"
+        if index % 2
+        else "50mm three-quarter body shot"
+    )
+    setting = outfit.get("vibe") or "Soft daylight in a studio"
+    return (
+        f"Editorial fashion photograph, {framing} of {subject or 'an adult model'}, "
+        f"wearing {format_outfit(outfit)}. {setting.rstrip('.')}. {EDITORIAL_BEAUTY_SUFFIX}"
+    )
+
+
 def signature_outfit(card) -> str:
     ext = (card or {}).get("data", {}).get("extensions", {})
     outfits = (ext.get("wardrobe_profile") or {}).get("outfits") or []
     if outfits and isinstance(outfits[0], dict):
-        parts = [
-            str(outfits[0].get(k) or "").strip()
-            for k in ("top", "bottom")
-            if str(outfits[0].get(k) or "").strip()
-        ]
-        if parts:
-            return " and ".join(parts)
+        outfit = format_outfit(outfits[0])
+        if outfit:
+            return outfit
     train_outfits = (ext.get("visual_profile") or {}).get("lora_training_outfits") or []
     if train_outfits and str(train_outfits[0]).strip():
         return str(train_outfits[0]).strip()
@@ -256,14 +279,14 @@ async def render(
     height=1152,
 ):
     if mock:
-        await asyncio.sleep(0.12)
-        path = FIXTURES / (
-            f"frame{seed % 6}.png"
-            if key == "Elena"
-            else "Julian.png"
-            if key == "Julian"
-            else "Amara.png"
-        )
+        await asyncio.sleep(0.04)
+        if stage == "portrait":
+            portraits = ("Elena", "Amara", "frame0", "Julian", "frame1", "frame2")
+            path = FIXTURES / (portraits[seed % len(portraits)] + ".png")
+        elif key == "Elena" or stage == "stage1":
+            path = FIXTURES / f"frame{seed % 6}.png"
+        else:
+            path = FIXTURES / ("Julian.png" if key == "Julian" else "Amara.png")
         with Image.open(path) as image:
             buf = io.BytesIO()
             image.resize((width, height)).save(buf, "PNG")

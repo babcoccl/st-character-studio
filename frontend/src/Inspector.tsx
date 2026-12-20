@@ -9,6 +9,8 @@ import {
   Save,
   Trash2,
 } from "lucide-react";
+import { WardrobeCatalog } from "./WardrobeCatalog";
+import { CastingGallery } from "./Casting";
 import { BatchItem } from "./batchReview";
 import {
   Delta,
@@ -40,6 +42,7 @@ export function Inspector({
   const report = useLoad<Row>(
     item.latest_run_id ? "grader/runs/" + enc(item.latest_run_id) : "",
   );
+  const [casting, setCasting] = useState(false);
   const [draft, setDraft] = useState<Row>();
   const [saving, setSaving] = useState(false);
   const [renderSuggested, suggestRender] = useState(false);
@@ -54,6 +57,7 @@ export function Inspector({
   }
 
   function overview() {
+    setCasting(false);
     if (draft && ctx.leave()) setDraft(undefined);
   }
 
@@ -115,7 +119,7 @@ export function Inspector({
           <h2>{name}</h2>
           <div className="row wrap">
             <button onClick={() => ctx.openFromBatch(0, name)}>
-              <ArrowUpRight /> Open full 7-tab Editor
+              <ArrowUpRight /> Open full Editor
             </button>
             <button onClick={() => ctx.openFromBatch(1, name)}>
               <Images /> Open in Datasets (LoRA)
@@ -134,7 +138,7 @@ export function Inspector({
         <div className="between inspector-tabs">
           <div className="tabs">
             <button
-              className={!draft ? "active" : ""}
+              className={!draft && !casting ? "active" : ""}
               disabled={saving}
               onClick={overview}
             >
@@ -144,10 +148,23 @@ export function Inspector({
               className={draft ? "active" : ""}
               disabled={!card || busy}
               onClick={() => {
+                setCasting(false);
                 if (!draft) setDraft(structuredClone(card));
               }}
             >
               <Pencil /> Quick Edit
+            </button>
+            <button
+              className={casting ? "active" : ""}
+              disabled={!card || saving}
+              onClick={() => {
+                if (draft && !ctx.leave()) return;
+                setDraft(undefined);
+                setCasting(true);
+              }}
+            >
+              <Images />
+              Casting & Looks
             </button>
           </div>
           <small>
@@ -158,7 +175,20 @@ export function Inspector({
         </div>
       </div>
 
-      {card && (
+      {card && casting && (
+        <div className="inspector-body stack">
+          {item.wardrobe_collection && (
+            <small>Batch wardrobe · {item.wardrobe_collection.name}</small>
+          )}
+          <CastingGallery
+            ctx={ctx}
+            name={name}
+            card={card}
+            requested={item.requested_looks}
+          />
+        </div>
+      )}
+      {card && !casting && (
         <div className="inspector-body stack" key={draft ? "edit" : "review"}>
           <div className="spotlight">
             <div className="stack look">
@@ -176,6 +206,19 @@ export function Inspector({
             </div>
             {draft ? (
               <fieldset className="quick-fields grid" disabled={saving}>
+                <div className="wide row">
+                  <WardrobeCatalog
+                    label="Assign from catalog"
+                    name={name}
+                    dirty={ctx.isDirty}
+                    onApply={(updated) => {
+                      setDraft(updated);
+                      setRevision((v) => v + 1);
+                      suggestRender(true);
+                      ctx.refreshRoster();
+                    }}
+                  />
+                </div>
                 <VisualFields
                   extensions={draft.data.extensions}
                   change={change}

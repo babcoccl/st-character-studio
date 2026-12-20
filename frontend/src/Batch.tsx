@@ -13,6 +13,7 @@ import { Context, Provider, Row, api, notify, useLoad } from "./ui";
 import { Preset, presets as defaultPresets } from "./Refine";
 import { dimensions } from "./Providers";
 import { scripts as personas } from "./Evaluation";
+import { Catalog, toggle } from "./WardrobeCatalog";
 import { Workbench } from "./Workbench";
 
 const placeholders: Record<string, string> = {
@@ -51,6 +52,15 @@ export function Batch({ ctx }: { ctx: Context }) {
   );
   const [customNote, setCustomNote] = useState("");
   const [useTaste, setUseTaste] = useState(true);
+  const [catalogMode, setCatalogMode] = useState(false);
+  const catalog = useLoad<Catalog>(catalogMode ? "wardrobe-catalog" : "");
+  const [categories, setCategories] = useState<string[]>([]);
+  const [collectionIds, setCollectionIds] = useState<number[]>([]);
+  const [outfits, setOutfits] = useState(5);
+  const [lingerie, setLingerie] = useState(5);
+  const [faces, setFaces] = useState(3);
+  const [looks, setLooks] = useState(3);
+  const [timing, setTiming] = useState("during_batch");
   const [runPortrait, setRunPortrait] = useState(true);
   const [runGrader, setRunGrader] = useState(true);
   const [turns, setTurns] = useState(8);
@@ -196,6 +206,14 @@ export function Batch({ ctx }: { ctx: Context }) {
         use_taste_rules: useTaste,
         pass_1_3_provider_id: pass13,
         pass_4_provider_id: pass4,
+        wardrobe_source: catalogMode ? "catalog" : "llm",
+        wardrobe_collection_ids: collectionIds,
+        wardrobe_categories: categories,
+        wardrobe_outfit_count: outfits,
+        wardrobe_lingerie_count: lingerie,
+        face_count: faces,
+        outfit_preview_count: looks,
+        outfit_preview_mode: timing,
         run_portrait: runPortrait,
         run_grader: runGrader,
         grader_turns: turns,
@@ -227,8 +245,12 @@ export function Batch({ ctx }: { ctx: Context }) {
     );
   }
 
+  const batchLooks =
+    timing === "during_batch" ? Math.min(looks, catalogMode ? outfits : 6) : 0;
   const estMinPerChar =
-    4.2 + (runPortrait ? 0.7 : 0) + (runGrader ? turns * 0.125 : 0);
+    4.2 +
+    (runPortrait ? faces * 0.7 + batchLooks * 0.9 : 0) +
+    (runGrader ? turns * 0.125 : 0);
   const estTotalMin = Math.round(count * estMinPerChar);
 
   function showLive() {
@@ -299,7 +321,11 @@ export function Batch({ ctx }: { ctx: Context }) {
               <small>~{estTotalMin} min</small>
               <button
                 className="primary"
-                disabled={busy || !loadedPresets}
+                disabled={
+                  busy ||
+                  !loadedPresets ||
+                  (catalogMode && !catalog?.collections.length)
+                }
                 onClick={startBatch}
               >
                 <Sparkles />{" "}
@@ -480,6 +506,157 @@ export function Batch({ ctx }: { ctx: Context }) {
                 </div>
               </div>
 
+              <section className="subpanel stack production">
+                <label>
+                  Wardrobe source
+                  <select
+                    value={catalogMode ? "catalog" : "llm"}
+                    onChange={(e) =>
+                      setCatalogMode(e.target.value === "catalog")
+                    }
+                  >
+                    <option value="llm">LLM generated</option>
+                    <option value="catalog">
+                      Wardrobe catalog
+                      {catalog &&
+                        ` (${catalog.collections.length} ${catalog.collections.length === 1 ? "set" : "sets"})`}
+                    </option>
+                  </select>
+                </label>
+                {catalogMode && !ctx.health.paths.wardrobe_catalog_path && (
+                  <small className="error">
+                    Check the wardrobe catalog path in Settings.
+                  </small>
+                )}
+                {catalogMode && catalog && (
+                  <>
+                    <div className="row wrap presets">
+                      {catalog.categories.map((category) => (
+                        <button
+                          key={category}
+                          aria-pressed={categories.includes(category)}
+                          className={
+                            categories.includes(category) ? "chosen" : ""
+                          }
+                          onClick={() => {
+                            setCategories(toggle(categories, category));
+                            setCollectionIds([]);
+                          }}
+                        >
+                          {category}
+                        </button>
+                      ))}
+                    </div>
+                    <label>
+                      Pin collections
+                      <select
+                        value=""
+                        onChange={(e) =>
+                          setCollectionIds(
+                            toggle(collectionIds, Number(e.target.value)),
+                          )
+                        }
+                      >
+                        <option disabled value="">
+                          {collectionIds.length
+                            ? "Add another collection…"
+                            : "Cycle through matching collections"}
+                        </option>
+                        {catalog.collections
+                          .filter(
+                            (c) =>
+                              (!categories.length ||
+                                categories.includes(c.category)) &&
+                              !collectionIds.includes(c.id),
+                          )
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.number} · {c.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    {!!collectionIds.length && (
+                      <div className="row wrap presets">
+                        {catalog.collections
+                          .filter((c) => collectionIds.includes(c.id))
+                          .map((c) => (
+                            <button
+                              key={c.id}
+                              className="chosen"
+                              onClick={() =>
+                                setCollectionIds(toggle(collectionIds, c.id))
+                              }
+                            >
+                              {c.name}
+                              <X />
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                    <div className="grid">
+                      <Quantity
+                        label="Outfits"
+                        value={outfits}
+                        max={25}
+                        set={setOutfits}
+                      />
+                      <Quantity
+                        label="Lingerie sets"
+                        value={lingerie}
+                        max={25}
+                        set={setLingerie}
+                      />
+                    </div>
+                  </>
+                )}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={runPortrait}
+                    onChange={(e) => setRunPortrait(e.target.checked)}
+                  />
+                  Generate editorial portrait PNG (ComfyUI)
+                </label>
+
+                {runPortrait && (
+                  <>
+                    <div className="grid">
+                      <Quantity
+                        label="Face candidates"
+                        value={faces}
+                        max={6}
+                        set={setFaces}
+                      />
+                      <Quantity
+                        label="Outfit previews"
+                        value={looks}
+                        min={0}
+                        max={6}
+                        set={setLooks}
+                      />
+                    </div>
+                    {!!looks && (
+                      <label>
+                        Render outfits
+                        <select
+                          value={timing}
+                          onChange={(e) => setTiming(e.target.value)}
+                        >
+                          <option value="during_batch">During batch</option>
+                          <option value="after_face_pick">
+                            After I pick a face
+                          </option>
+                        </select>
+                      </label>
+                    )}
+                    <small>
+                      Per character · {faces} faces × 0.7 min · up to{" "}
+                      {batchLooks} looks × 0.9 min
+                    </small>
+                  </>
+                )}
+              </section>
               <div className="stack presets">
                 <small>
                   Pass 4 Gemma directives ({selectedPresets.length}/
@@ -523,14 +700,6 @@ export function Batch({ ctx }: { ctx: Context }) {
                     onChange={(e) => setUseTaste(e.target.checked)}
                   />
                   Apply active taste rules in Pass 4
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={runPortrait}
-                    onChange={(e) => setRunPortrait(e.target.checked)}
-                  />
-                  Generate editorial portrait PNG (ComfyUI)
                 </label>
                 <label>
                   <input
@@ -595,5 +764,30 @@ export function Batch({ ctx }: { ctx: Context }) {
         </div>
       )}
     </>
+  );
+}
+
+function Quantity({
+  label,
+  value,
+  set,
+  min = 1,
+  max,
+}: {
+  label: string;
+  value: number;
+  set: (n: number) => void;
+  min?: number;
+  max: number;
+}) {
+  return (
+    <label>
+      {label} ({min}–{max})
+      <select value={value} onChange={(e) => set(Number(e.target.value))}>
+        {Array.from({ length: max - min + 1 }, (_, i) => (
+          <option key={i}>{min + i}</option>
+        ))}
+      </select>
+    </label>
   );
 }

@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import batches, cards, comfy, concepts as concept_pools, llm
+from . import batches, cards, casting, concepts as concept_pools, llm, wardrobe
 from .config import LOCK, atomic, local_prompts
 from .services import llm_provider
 
@@ -637,12 +637,28 @@ class BatchRequest(BaseModel):
     use_taste_rules: bool = True
     pass_1_3_provider_id: str | None = None
     pass_4_provider_id: str | None = None
+    wardrobe_source: Literal["llm", "catalog"] = "llm"
+    wardrobe_categories: list[str] = []
+    wardrobe_collection_ids: list[int] = []
+    wardrobe_outfit_count: int = Field(default=5, ge=1, le=25)
+    wardrobe_lingerie_count: int = Field(default=5, ge=1, le=25)
     run_portrait: bool = True
+    face_count: int = Field(default=3, ge=1, le=6)
+    outfit_preview_count: int = Field(default=3, ge=0, le=6)
+    outfit_preview_mode: Literal["during_batch", "after_face_pick"] = "during_batch"
     run_grader: bool = True
     grader_turns: int = Field(default=8, ge=1, le=24)
     grader_persona: str = (
         "Be witty and patient. Notice details. Give the character space."
     )
+
+    @property
+    def batch_looks(self):
+        if not self.run_portrait or self.outfit_preview_mode == "after_face_pick":
+            return 0
+        if self.wardrobe_source == "catalog":
+            return min(self.outfit_preview_count, self.wardrobe_outfit_count)
+        return self.outfit_preview_count
 
 
 def normalize_batch_pins(request: BatchRequest) -> dict[str, list[str]]:
@@ -742,8 +758,11 @@ def _is_unused_name(cfg, name: str) -> bool:
 
 
 def batch_total_steps(request: BatchRequest) -> int:
-    per_char = 4 + (1 if request.run_portrait else 0) + (
-        request.grader_turns + 1 if request.run_grader else 0
+    per_char = (
+        4
+        + (request.face_count if request.run_portrait else 0)
+        + request.batch_looks
+        + (request.grader_turns + 1 if request.run_grader else 0)
     )
     return request.count * per_char
 
@@ -755,13 +774,23 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
         label
         for label, enabled in (
             ("Portrait", request.run_portrait),
+            ("Lookbook", not request.run_portrait or request.batch_looks),
             ("Grade", request.run_grader),
         )
         if not enabled
     ]
     job.update(
-        items=items, requested=request.count, skipped=skipped, roster_id=cards.roster_id(cfg)
+        items=items,
+        requested=request.count,
+        skipped=skipped,
+        roster_id=cards.roster_id(cfg),
     )
+    collections = []
+    if request.wardrobe_source == "catalog":
+        collections = wardrobe.matching_ids(
+            cfg, request.wardrobe_collection_ids, request.wardrobe_categories
+        )
+        random.shuffle(collections)
     prev_seeds: dict[str, str] = {}
     catalog = pass4_presets(ws.mock)
     pmap = {p["id"]: p for p in catalog}
@@ -821,6 +850,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
         char_name = ""
         saved = False
         saved_at = None
+        collection = None
         chip_labels: list[str] = []
         try:
             # Roll fresh wildcard seeds; for any dimension with pins, cycle evenly across the pinned choices
@@ -900,6 +930,22 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             card = p3["card"]
             job["current"] = char_start_step + 3
 
+            if collections:
+                sample = wardrobe.sample_wardrobe(
+                    cfg,
+                    collection_ids=[collections[idx % len(collections)]],
+                    outfit_count=request.wardrobe_outfit_count,
+                    lingerie_count=request.wardrobe_lingerie_count,
+                )
+                collection = dict(
+                    id=sample["collection_id"],
+                    name=sample["collection_name"],
+                    category=sample["category"],
+                )
+                card["data"]["extensions"]["wardrobe_profile"] = sample[
+                    "wardrobe_profile"
+                ]
+
             # Pass 4 — Gemma Deep Refinement with selected chip directives
             direction_note, chip_labels = choose_batch_directives(
                 active_ids,
@@ -923,33 +969,54 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                     use_taste_rules=request.use_taste_rules,
                 ),
             )
-            card = apply_changes(card, p4["proposed_changes"])
+            changes = p4["proposed_changes"]
+            if collection:
+                changes = [
+                    c
+                    for c in changes
+                    if not c["path"].startswith("data.extensions.wardrobe_profile")
+                ]
+            card = apply_changes(card, changes)
             # Ensure avatar filename matches character name cleanly
             card["data"]["name"] = char_name
             cards.visual(card)["avatar_file"] = char_name + ".png"
             job["current"] = char_start_step + 4
 
-            # Portrait generation + commit card & PNG to roster
-            raw_portrait = None
-            if request.run_portrait:
-                await stage("Portrait", "Generating portrait…")
-                raw_portrait = await comfy.render(
-                    cfg,
-                    ws.mock,
-                    char_name,
-                    "portrait",
-                    comfy.portrait_prompt(card),
-                    random.randrange(2**48),
-                    comfy.Render(),
-                    None,
-                    face_hint=cards.visual(card).get("core_visual", ""),
-                )
-                job["current"] = char_start_step + 5
+            def commit(raw):
+                nonlocal saved_at, saved
+                saved_at = datetime.now(timezone.utc).isoformat()
+                commit_card(cfg, card, raw)
+                saved = True
 
-            saved_at = datetime.now(timezone.utc).isoformat()
-            saved_card = commit_card(cfg, card, raw_portrait)
-            saved = True
-            lint_warnings = cards.lint(cfg, saved_card)
+            lookbook_error = None
+            if request.run_portrait:
+                await casting.generate_faces(
+                    ws,
+                    cfg,
+                    char_name,
+                    casting.Faces(count=request.face_count),
+                    job,
+                    new_card=card,
+                    commit=commit,
+                )
+                size = len(card["data"]["extensions"]["wardrobe_profile"]["outfits"])
+                ids = list(range(min(size, request.batch_looks)))
+                if ids:
+                    try:
+                        await casting.generate_outfit_previews(
+                            ws, cfg, char_name, ids, job
+                        )
+                    except Exception as exc:
+                        # The card and avatar are saved. Grading can proceed independently.
+                        detail = str(exc)[:400] or type(exc).__name__
+                        lookbook_error = f"Lookbook incomplete: {detail}"
+                        job["logs"].append(
+                            f"{label_prefix} {char_name} · {lookbook_error}"
+                        )
+                job["current"] = char_start_step + 4 + request.face_count + request.batch_looks
+            else:
+                commit(None)
+            lint_warnings = cards.lint(cfg, cards.read(cfg, char_name))
 
             # Playtest & score evaluation
             overall = None
@@ -987,12 +1054,14 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 pitch=chosen_concept.get("pitch", ""),
                 chips=chip_labels,
                 seeds=seeds,
+                wardrobe_collection=collection,
+                requested_looks=request.outfit_preview_count,
                 overall=overall,
                 scores=scores,
                 run_id=run_id,
                 lint=len(lint_warnings),
                 elapsed_sec=elapsed_sec,
-                error=None,
+                error=lookbook_error,
             )
             items.append(entry)
             score_txt = f"score {overall}" if overall is not None else "ungraded"
@@ -1012,6 +1081,8 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                     pitch=chosen_concept.get("pitch", "") if saved else "",
                     chips=chip_labels,
                     seeds={},
+                    wardrobe_collection=collection,
+                    requested_looks=request.outfit_preview_count,
                     overall=None,
                     scores=None,
                     run_id=None,
