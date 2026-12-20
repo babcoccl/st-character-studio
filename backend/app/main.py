@@ -302,12 +302,10 @@ def create_app(workspace=None):
             saved = cards.read(cfg, key)
             avatar_path = cards.avatar(cfg, saved)
             json_path = cards.child(cfg.cards_dir, key + ".json")
-            atomic(grader_history.campaign_marker(ws, cfg, key), dict(id=uuid4().hex))
+            grader_history.reset_character(ws, key)
             json_path.unlink(missing_ok=True)
             avatar_path.unlink(missing_ok=True)
             tweaks.snapshot(ws, key).unlink(missing_ok=True)
-            if grader_history.can_undo(ws, key):
-                grader_history.backup_path(ws, key).unlink()
             preview_path(key).unlink(missing_ok=True)
             casting.clear(ws, cfg, key)
             batches.mark_deleted(ws, key)

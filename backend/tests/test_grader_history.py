@@ -290,6 +290,39 @@ def test_cleanup_preserves_live_progress_and_replay_input(tmp_path, legacy):
         )
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_orphan_cleanup_resets_externally_deleted_character(studio, legacy):
+    ws, client = studio
+    scenario = dict(characters=["Elena"], persona="Curious", relationship="continue")
+    (uid,) = run(client, "grader/run", **scenario)
+    report = grader_history.report_path(ws, uid)
+    original = json.loads(report.read_bytes())
+    assert original["relationship"]["campaign"]["memories"]
+    marker = grader_history.campaign_marker(ws, ws.cfg, "Elena")
+    if legacy:
+        marker.unlink()
+        del original["initial_campaign"]
+        atomic(report, original)
+    card = cards.read(ws.cfg, "Elena")
+    (ws.cfg.cards_dir / "Elena.json").unlink()
+    url = RUNS + "/cleanup"
+    preview = client.post(url, json=dict(mode="orphaned", dry_run=True)).json()
+    assert preview["deleted_ids"] == [uid]
+    assert (
+        grader_history.character_lifetime(ws, ws.cfg, "Elena") == original["lifetime"]
+    )
+    assert (
+        client.post(url, json=dict(mode="orphaned", expected_ids=[uid])).json()
+        == preview
+    )
+    cards.save(ws.cfg, "Elena", card, create=True)
+    (new,) = run(client, "grader/run", **scenario)
+    replacement = client.get(f"{RUNS}/{new}").json()
+    assert replacement["lifetime"] != original["lifetime"]
+    assert replacement["initial_campaign"]["memories"] == []
+    assert not any(replacement["initial_campaign"]["bond"].values())
+
+
 def test_late_grade_cannot_rewind_or_revive_progress(studio):
     ws, client = studio
     card = cards.read(ws.cfg, "Elena")

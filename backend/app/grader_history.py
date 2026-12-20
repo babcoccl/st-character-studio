@@ -4,6 +4,7 @@ import json
 from collections import defaultdict
 from hashlib import sha256
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -26,6 +27,12 @@ def _progress(ws, cfg, key):
 
 def character_lifetime(ws, cfg, key):
     return _progress(ws, cfg, key)["id"]
+
+
+def reset_character(ws, key):
+    atomic(campaign_marker(ws, ws.cfg, key), dict(id=uuid4().hex))
+    if can_undo(ws, key):
+        backup_path(ws, key).unlink()
 
 
 def _save_progress(ws, cfg, report):
@@ -188,10 +195,18 @@ def summaries(ws):
 def _delete_runs(ws, ids):
     # Resolve legacy dependencies once per character before removing any source.
     legacy = set()
+    characters = set()
     for uid in ids:
         item = detail(ws, uid)
+        characters.add(item["character"])
         if item.get("relationship") and "initial_campaign" not in item:
             legacy.add((item["character"], item["relationship"].get("lifetime", "")))
+    # External card deletion bypasses Studio's lifetime reset. Never infer it
+    # from an unavailable roster directory.
+    if ws.cfg.cards_dir.is_dir():
+        for key in characters:
+            if not cards.child(ws.cfg.cards_dir, key + ".json").exists():
+                reset_character(ws, key)
     if legacy:
         for (key, lifetime), reports in _relationship_reports(
             ws, ws.cfg, legacy
