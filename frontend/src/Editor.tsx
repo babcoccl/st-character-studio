@@ -471,7 +471,7 @@ export default function Editor({ ctx }: { ctx: Context }) {
             {tab === 3 && (
               <>
                 <WardrobeCatalog
-                  label="Browse 100-set catalog"
+                  label="Browse wardrobe catalog"
                   name={ctx.name}
                   dirty={modified}
                   onApply={(updated) => {

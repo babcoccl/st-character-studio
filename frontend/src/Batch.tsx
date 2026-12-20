@@ -518,7 +518,8 @@ export function Batch({ ctx }: { ctx: Context }) {
                     <option value="llm">LLM generated</option>
                     <option value="catalog">
                       Wardrobe catalog
-                      {catalog && ` (${catalog.collections.length} sets)`}
+                      {catalog &&
+                        ` (${catalog.collections.length} ${catalog.collections.length === 1 ? "set" : "sets"})`}
                     </option>
                   </select>
                 </label>

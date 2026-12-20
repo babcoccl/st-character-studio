@@ -121,7 +121,10 @@ function Browser({
           </div>
           <div className="catalog-body">
             <div className="stack catalog-list">
-              <small>{matches.length} collections</small>
+              <small>
+                {matches.length}{" "}
+                {matches.length === 1 ? "collection" : "collections"}
+              </small>
               {matches.map((c) => (
                 <button
                   key={c.id}
