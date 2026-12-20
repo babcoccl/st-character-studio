@@ -56,6 +56,75 @@ def concepts(existing):
     return dict(concepts=options[:3])
 
 
+def starter_relationship():
+    return cards.RelationshipProfile(
+        temperament=dict(sensitivity=10, forgiveness=25, patience=15, openness=30),
+        preferences=[
+            dict(
+                id="pref_" + key,
+                label=label,
+                category="conversation",
+                score=score,
+                importance=70,
+                hidden=hidden,
+                min_tier=1,
+            )
+            for key, label, score, hidden in [
+                ("curiosity", "Curiosity", 65, False),
+                ("detail", "Remembering small details", 80, True),
+                ("team", "Solving clues together", 75, True),
+                ("humor", "Dry humor", 50, False),
+                ("pressure", "Impatient demands", -60, True),
+            ]
+        ],
+        limits=[
+            dict(
+                id="limit_pressure",
+                label="Rushing a decision",
+                severity="soft",
+                condition="pre_threshold",
+            ),
+            dict(
+                id="limit_confidence",
+                label="Sharing a private story",
+                severity="firm",
+                condition="public",
+            ),
+        ],
+        special_actions=[
+            dict(
+                id="share_map",
+                label="Shares a hidden map",
+                prompt_beat="Unfold the hidden map for {{user}}.",
+                requires=dict(min_tier=2, trust=12, comfort=10, playfulness=0),
+            ),
+            dict(
+                id="reveal_goal",
+                label="Confides a guarded ambition",
+                prompt_beat="Explain why finding the city matters to you.",
+                requires=dict(min_tier=3, trust=28, comfort=20, playfulness=5),
+            ),
+        ],
+        need_pool=[
+            dict(
+                id="need_novelty",
+                label="Ready for adventure",
+                boost_tags=["spontaneous_idea", "bold_dare"],
+            ),
+            dict(
+                id="need_company",
+                label="Looking for company",
+                boost_tags=["teamwork", "active_listening"],
+            ),
+            dict(
+                id="need_laughter",
+                label="Needs a laugh",
+                boost_tags=["witty_banter", "shared_humor"],
+            ),
+        ],
+    ).model_dump()
+
+
 def sample(step, c):
     name = cards.safe(c["name"])
     ext = cards.blank(name)["data"]["extensions"]
@@ -83,7 +152,11 @@ def sample(step, c):
             ["Listen", "Ask", "Hint", "Lead", "Choose", "Reveal", "Resolve"],
         ):
             milestone["unlock_behavior"] = action
-        return dict(visual_profile=v, escalation_profile=pace)
+        return dict(
+            visual_profile=v,
+            escalation_profile=pace,
+            relationship_profile=starter_relationship(),
+        )
     return dict(
         description=f"{name} is a determined {c['archetype'].lower()}. {c['pitch']}",
         creator_notes="Adventure mystery",
@@ -128,6 +201,7 @@ class Pitch(BaseModel):
 class Profiles(BaseModel):
     visual_profile: cards.Visual
     escalation_profile: cards.Pacing
+    relationship_profile: cards.RelationshipProfile
 
 
 class Openings(BaseModel):
@@ -314,10 +388,28 @@ def validate(index, result, existing, pinned_dimensions=()):
                     "Concept overlap on " + k + ". Try another direction."
                 )
     else:
-        {2: Profiles, 3: Openings, 4: Refinement}[index].model_validate(
+        parsed = {2: Profiles, 3: Openings, 4: Refinement}[index].model_validate(
             result, strict=True
         )
         if index == 2:
+            profile = parsed.relationship_profile
+            if not (
+                4 <= len(profile.preferences) <= 6
+                and sum(p.hidden for p in profile.preferences) >= 2
+                and len(profile.limits) == len(profile.special_actions) == 2
+                and len(profile.need_pool) == 3
+                and all(
+                    a.requires.min_tier > 1
+                    and max(
+                        a.requires.trust, a.requires.comfort, a.requires.playfulness
+                    )
+                    > 0
+                    for a in profile.special_actions
+                )
+            ):
+                raise llm_provider.ProviderError(
+                    "Incomplete starter relationship profile"
+                )
             try:
                 cards.avatar_filename(result["visual_profile"]["avatar_file"])
             except HTTPException as exc:
@@ -379,6 +471,7 @@ async def step(ws, cfg, index, request):
         example = sample(index, request.concept)
         if index == 2:
             context["milestones"] = example["escalation_profile"]["milestones"]
+            context["interaction_tags"] = cards.INTERACTION_TAGS
     contract = llm.schema(example)
 
     def exact(keys, count):
@@ -391,6 +484,14 @@ async def step(ws, cfg, index, request):
         exact(["concepts"], 3)
     elif index == 2:
         exact(["escalation_profile", "milestones"], 7)
+        for key, count in (("limits", 2), ("special_actions", 2), ("need_pool", 3)):
+            exact(["relationship_profile", key], count)
+        fields = contract["properties"]["relationship_profile"]["properties"]
+        fields["preferences"].update(minItems=4, maxItems=6)
+        fields["need_pool"]["items"]["properties"]["boost_tags"]["items"]["enum"] = cards.INTERACTION_TAGS
+        limits = fields["limits"]["items"]["properties"]
+        limits["severity"]["enum"] = ["soft", "firm"]
+        limits["condition"]["enum"] = ["always", "pre_threshold", "public"]
     elif index == 3:
         exact(["alternate_greetings"], 2)
         exact(["character_book", "entries"], 5)
@@ -424,7 +525,11 @@ async def step(ws, cfg, index, request):
     task = [
         "",
         pass1_task,
-        "Build profiles. Explicit ethnicity, stable body signature, outfits, triggers. Use the provided milestone labels and ids.",
+        "Build profiles. Explicit ethnicity, stable body signature, outfits, triggers. Use the provided milestone labels and ids. "
+        "Create a SFW adventure relationship with distinct stable IDs, temperament and preference scores from -100 to 100, "
+        "4–6 preferences (at least two hidden, importance 0–100), two limits, two special actions each requiring "
+        "a tier from 2 to 7 and positive trust or comfort, and three needs boosted by the supplied interaction_tags. "
+        "Use tiers 1–7 and gate values 0–100.",
         "Write distinctive prose with {{pick::one::two}} variations in both alternative openings. Include five keyword lore entries covering locations, props and NPCs.",
         PASS_4_SYSTEM_PROMPT if ws.mock else pass4_system_prompt(ws.mock),
     ][index]

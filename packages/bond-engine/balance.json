@@ -1,0 +1,37 @@
+{
+  "tiers": [0, 30, 65, 100, 125, 155, 190],
+  "decay": {"irritation": 0.65, "resentment": 0.97, "amusement": 0.7, "engagement": 0.8},
+  "satiation": [1, 0.7, 0.4, 0.15],
+  "window": 6,
+  "needBoost": 1.35,
+  "major": 15,
+  "tags": {
+    "friendly_greeting": {"affection": 3, "comfort": 4, "heat": 8, "engagement": 5},
+    "active_listening": {"comfort": 6, "trust": 6, "heat": 13, "engagement": 9},
+    "remembered_detail": {"affection": 6, "trust": 8, "heat": 16, "engagement": 12},
+    "thoughtful_question": {"respect": 4, "comfort": 5, "heat": 14, "engagement": 13},
+    "shared_interest": {"affection": 6, "comfort": 6, "heat": 17, "engagement": 12},
+    "witty_banter": {"respect": 4, "affection": 5, "amusement": 18, "heat": 19},
+    "shared_humor": {"comfort": 6, "affection": 5, "amusement": 20, "heat": 15},
+    "playful_tease": {"affection": 4, "amusement": 12, "heat": 18},
+    "personal_disclosure": {"trust": 9, "comfort": 5, "engagement": 12, "heat": 20},
+    "offers_support": {"affection": 5, "trust": 7, "comfort": 7, "heat": 14},
+    "keeps_promise": {"trust": 10, "respect": 6, "heat": 14},
+    "teamwork": {"respect": 6, "trust": 6, "heat": 17, "engagement": 10},
+    "spontaneous_idea": {"affection": 5, "engagement": 16, "heat": 21},
+    "bold_dare": {"respect": 6, "engagement": 14, "heat": 22},
+    "friendly_challenge": {"respect": 7, "amusement": 8, "heat": 16},
+    "respects_boundary": {"trust": 7, "comfort": 8, "irritation": -14, "resentment": -14, "heat": 10},
+    "sincere_apology": {"trust": 5, "comfort": 3, "irritation": -25, "resentment": -22, "heat": 6},
+    "playful_defusal": {"amusement": 10, "irritation": -18, "resentment": -8, "heat": 9},
+    "pushy_pressure": {"trust": -7, "comfort": -9, "irritation": 25, "resentment": 12, "heat": -8},
+    "interruption": {"respect": -5, "irritation": 18, "engagement": -7, "heat": -4},
+    "dismissive_remark": {"affection": -6, "comfort": -6, "irritation": 23, "resentment": 15, "heat": -9},
+    "broken_promise": {"trust": -18, "resentment": 30, "heat": -12},
+    "generic_filler": {"engagement": -4, "heat": 2}
+  },
+  "limits": {
+    "soft": {"comfort": -4, "irritation": 20},
+    "firm": {"trust": -12, "comfort": -10, "irritation": 30, "resentment": 35}
+  }
+}

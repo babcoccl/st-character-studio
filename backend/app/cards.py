@@ -5,16 +5,18 @@ import re
 import struct
 import zlib
 from copy import deepcopy
+from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .bond_engine import INTERACTION_TAGS, Percent, Signed
 from .config import LOCK, atomic, local_prompts
 
 ORDER = "name tags extensions creator character_version creator_notes description first_mes alternate_greetings post_history_instructions personality scenario mes_example system_prompt character_book".split()
-EXT = "visual_profile escalation_profile wardrobe_profile tier_actions story_arc sd_character_prompt world".split()
+EXT = "visual_profile escalation_profile relationship_profile wardrobe_profile tier_actions story_arc sd_character_prompt world".split()
 TIERS = "Cool Warm Simmer Ignite Blaze Scorch Inferno".split()
 SCALE = [0, 30, 65, 100, 125, 155, 190]
 
@@ -55,6 +57,96 @@ class Pacing(Preserved):
     takeover_style: str = ""
 
 
+Tier = Annotated[int, Field(ge=1, le=7)]
+
+
+class Temperament(Preserved):
+    sensitivity: Signed = 0
+    forgiveness: Signed = 0
+    patience: Signed = 0
+    openness: Signed = 0
+
+
+class NamedItem(Preserved):
+    id: str = Field(pattern=r"\S")
+    label: str = Field(pattern=r"\S")
+
+
+class PreferenceItem(NamedItem):
+    category: str
+    score: Signed
+    importance: Percent
+    hidden: bool = False
+    min_tier: Tier = 1
+
+
+class LimitItem(NamedItem):
+    severity: Literal["soft", "firm"]
+    condition: Literal["always", "pre_threshold", "public"]
+
+
+class Requirements(Preserved):
+    min_tier: Tier = 1
+    trust: Signed = -100
+    comfort: Signed = -100
+    playfulness: Signed = -100
+
+
+class SpecialAction(NamedItem):
+    prompt_beat: str = Field(pattern=r"\S")
+    requires: Requirements
+    once_per_chat: bool = True
+
+
+class NeedOption(NamedItem):
+    boost_tags: list[str] = Field(min_length=1)
+
+    @field_validator("boost_tags")
+    @classmethod
+    def valid_tags(cls, tags):
+        if set(tags).difference(INTERACTION_TAGS) or len(set(tags)) != len(tags):
+            raise ValueError("Use distinct interaction tags")
+        return tags
+
+
+class BondGate(Preserved):
+    threshold_comfort: Signed = 15
+    threshold_trust: Signed = 10
+
+
+class RelationshipProfile(Preserved):
+    temperament: Temperament = Temperament()
+    preferences: list[PreferenceItem] = []
+    limits: list[LimitItem] = []
+    special_actions: list[SpecialAction] = []
+    need_pool: list[NeedOption] = []
+    bond_gate: BondGate = BondGate()
+
+    @field_validator("preferences", "limits", "special_actions", "need_pool")
+    @classmethod
+    def unique_ids(cls, items):
+        if len({item.id for item in items}) != len(items):
+            raise ValueError("Use unique relationship IDs")
+        return items
+
+
+def relationship_defaults(pace):
+    preferences = []
+    for key, score in (("likes_triggers", 60), ("dislikes_triggers", -60)):
+        for label in dict.fromkeys(pace.get(key, [])):
+            if label.strip():
+                preferences.append(
+                    PreferenceItem(
+                        id="pref_" + uuid5(NAMESPACE_URL, key + label).hex,
+                        label=label,
+                        category="conversation",
+                        score=score,
+                        importance=50,
+                    )
+                )
+    return RelationshipProfile(preferences=preferences).model_dump()
+
+
 class Wardrobe(Preserved):
     outfits: list[dict] = []
     lingerie: list[dict] = []
@@ -73,6 +165,7 @@ class Book(Preserved):
 class Extensions(Preserved):
     visual_profile: Visual
     escalation_profile: Pacing
+    relationship_profile: RelationshipProfile | None = None
     tier_actions: dict[str, list[str]]
     wardrobe_profile: Wardrobe
     story_arc: list[dict] = Field(min_length=4, max_length=4)
@@ -173,6 +266,7 @@ def blank(name):
     ext = dict(
         visual_profile=visual,
         escalation_profile=pacing,
+        relationship_profile=relationship_defaults(pacing),
         wardrobe_profile=dict(outfits=[], lingerie=[]),
         tier_actions={m["id"]: [] for m in milestones},
         story_arc=[dict(act=i, title="", goal="") for i in range(1, 5)],
@@ -209,9 +303,19 @@ def avatar_filename(name):
     return name
 
 
+def hydrate_relationship(ext):
+    profile = ext.get("relationship_profile")
+    ext["relationship_profile"] = (
+        relationship_defaults(ext["escalation_profile"])
+        if profile is None
+        else RelationshipProfile.model_validate(profile).model_dump()
+    )
+
+
 def canonical(card):
     data = card["data"]
     ext = data["extensions"]
+    hydrate_relationship(ext)
     v = ext["visual_profile"]
     safe(data["name"])
     avatar_filename(v["avatar_file"])
@@ -232,7 +336,13 @@ def read(cfg, key):
     if not path.is_file():
         raise HTTPException(404, "Card not found")
     raw = json.loads(path.read_text("utf-8-sig"))
-    return overlay(blank(raw["data"]["name"]), raw)
+    card = overlay(blank(raw["data"]["name"]), raw)
+    ext = card["data"]["extensions"]
+    ext["relationship_profile"] = (
+        raw["data"].get("extensions", {}).get("relationship_profile")
+    )
+    hydrate_relationship(ext)
+    return card
 
 
 def roster_id(cfg):

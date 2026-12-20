@@ -4,12 +4,13 @@ import re
 import shutil
 import time
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, Field
 
-from . import cards
+from . import bond_engine as bond, cards
 from .cards import TIERS, child, safe
 from .config import atomic, local_prompts
 from .services import llm_provider
@@ -31,6 +32,8 @@ class Scenario(BaseModel):
     persona: str = Field(min_length=1)
     greeting: int = Field(default=0, ge=0)
     turns: int = Field(default=8, ge=1, le=32)
+    relationship: Literal["off", "fresh", "continue"] = "off"
+    public_scene: bool = False
 
 
 def schema(example):
@@ -220,6 +223,94 @@ def metrics(turns):
     )
 
 
+def campaign_marker(ws, cfg, key):
+    # Deleting a character starts a new lifetime without erasing old reports.
+    return child(ws.data / "campaigns" / cards.roster_id(cfg), safe(key) + ".json")
+
+
+def start_relationship(ws, cfg, key, scenario, profile):
+    campaign = bond.create_initial_campaign_state(profile)
+    marker = campaign_marker(ws, cfg, key)
+    lifetime = json.loads(marker.read_bytes())["id"] if marker.exists() else ""
+    if scenario.relationship == "continue":
+        latest = ""
+        for path in (ws.data / "grader_runs").glob("*.json"):
+            report = json.loads(path.read_bytes())
+            outcome = report.get("relationship")
+            if (
+                outcome
+                and report["character"] == key
+                and report.get("roster_id") == cards.roster_id(cfg)
+                and outcome["lifetime"] == lifetime
+                and report["started"] > latest
+            ):
+                latest = report["started"]
+                campaign = outcome["campaign"]
+        for pref in profile["preferences"]:
+            if (
+                not pref["hidden"]
+                and pref["id"] not in campaign["discovered_preferences"]
+            ):
+                campaign["discovered_preferences"].append(pref["id"])
+    scene = bond.create_initial_scene_state(profile, campaign)
+    scene["public"] = scenario.public_scene
+    return dict(campaign=campaign, scene=scene), lifetime
+
+
+async def classify(ws, cfg, profile, history, index):
+    if ws.mock:
+        # Mirrors the scripted letter investigation below.
+        tag, keyword = [
+            ("thoughtful_question", "curiosity"),
+            ("spontaneous_idea", ""),
+            ("remembered_detail", "detail"),
+            ("teamwork", "together"),
+            ("active_listening", ""),
+            ("personal_disclosure", ""),
+            ("respects_boundary", ""),
+            ("teamwork", "together"),
+        ][index % 8]
+        return dict(
+            tags=[tag],
+            hit_preference_ids=[
+                p["id"]
+                for p in profile["preferences"]
+                if keyword and keyword in p["label"].lower()
+            ],
+            hit_limit_ids=[],
+            effort=75,
+            personalization=70,
+            dynamic_shift=dict(assertiveness=2, playfulness=1, tempo=2),
+            memory_worthy=index == 3,
+            memory_summary="You traced the letter together" if index == 3 else "",
+        )
+    contract = bond.Classification.model_json_schema()
+    contract["properties"]["tags"]["items"]["enum"] = bond.INTERACTION_TAGS
+    payload = dict(
+        conversation=history[-5:],
+        preferences=[(p["id"], p["label"]) for p in profile["preferences"]],
+        limits=[(p["id"], p["label"]) for p in profile["limits"]],
+    )
+    return await ask(
+        (cfg, cfg.routing.grader_provider_id),
+        False,
+        [
+            dict(
+                role="system",
+                content=(
+                    "Classify only the final user move in this fictional scene. Use distinct matching tags "
+                    "and only supplied IDs. Estimate effort and personalization from 0 to 100 and small "
+                    "signed shifts in conversation style. For significant events include a short, SFW "
+                    "memory sentence. Never assign relationship scores."
+                ),
+            ),
+            dict(role="user", content=json.dumps(payload)),
+        ],
+        {},
+        contract,
+    )
+
+
 async def grade(ws, cfg, key, scenario, job):
     started = datetime.now(timezone.utc).isoformat()
     d = cards.read(cfg, key)["data"]
@@ -235,6 +326,17 @@ async def grade(ws, cfg, key, scenario, job):
     greeting = resolve(greetings[scenario.greeting])
     history = [dict(role="assistant", content=greeting)]
     turns = []
+    ext = d["extensions"]
+    relationship = None
+    if scenario.relationship != "off" and ext.get("relationship_profile"):
+        relationship = dict(
+            ext["relationship_profile"], escalation_profile=ext["escalation_profile"]
+        )
+        state, lifetime = start_relationship(ws, cfg, key, scenario, relationship)
+        known = set(state["campaign"]["discovered_preferences"])
+        hidden = {p["id"] for p in relationship["preferences"] if p["hidden"]}
+        unlocked = {}
+        formed = []
     profile = (cfg, cfg.routing.playtest_provider_id)
     for i in range(scenario.turns):
         role = (
@@ -268,6 +370,18 @@ async def grade(ws, cfg, key, scenario, job):
             rules=rules,
             post_threshold_note=playtest_post_threshold_prompt(ws.mock),
         )
+        if relationship:
+            classification = await classify(ws, cfg, relationship, history, i)
+            result = bond.step_turn(state, relationship, classification)
+            system += "\n" + bond.compile_behavior_prompt(result, relationship)
+            state = dict(campaign=result["campaign"], scene=result["scene"])
+            for action in result["available_special_actions"]:
+                unlocked[action["id"]] = action["label"]
+                if action["once_per_chat"] and bond.safe_text(action["prompt_beat"]):
+                    state = bond.fire_special_action(state, relationship, action["id"])
+            memories = state["campaign"]["memories"]
+            if memories and memories[-1]["ts"] == state["scene"]["clock"] + i + 1:
+                formed.append(memories[-1])
         start = time.perf_counter()
         line = [
             "The wax catches the light.",
@@ -361,6 +475,22 @@ async def grade(ws, cfg, key, scenario, job):
         scenario=scenario.model_dump(),
         rules=rules,
     )
+    if relationship:
+        discovered = (
+            hidden.intersection(state["campaign"]["discovered_preferences"]) - known
+        )
+        report["relationship"] = dict(
+            **state,
+            lifetime=lifetime,
+            summary=bond.derive_relationship_summary(state, relationship),
+            discovered_count=len(discovered),
+            hidden_total=len(hidden),
+            discovered=[
+                p["label"] for p in relationship["preferences"] if p["id"] in discovered
+            ],
+            unlocked=list(unlocked.values()),
+            memories=formed,
+        )
     atomic(child(ws.data / "grader_runs", run_id + ".json"), report)
     return run_id
 
