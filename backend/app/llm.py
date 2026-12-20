@@ -130,14 +130,15 @@ def grader_judge_prompt(mock: bool = False, *, pacing_stages=None) -> str:
     if isinstance(override, str) and override.strip():
         prompt = override.strip()
     else:
-        pacing = (
-            "Pacing: reserved, rapport, tension, then leadership in two-turn blocks. "
-            "Initiative: decisive after turn six, no choice menus or stalling. "
+        timing = (
+            "Initiative: decisive when leadership unlocks"
+            if pacing_stages
+            else "Pacing: reserved, rapport, tension, then leadership in two-turn blocks. "
+            "Initiative: decisive after turn six"
         )
         prompt = (
-            "Score 0–10. Voice: distinctive to bio. "
-            + ("" if pacing_stages else pacing)
-            + "Craft: fresh prose. Taste: weight prefer hits and avoid violations by rule weight. "
+            f"Score 0–10. Voice: distinctive to bio. {timing}, no choice menus or stalling. "
+            "Craft: fresh prose. Taste: weight prefer hits and avoid violations by rule weight. "
             "Give specific card edits."
         )
     if pacing_stages:

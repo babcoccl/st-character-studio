@@ -32,13 +32,13 @@ export const RUBRIC: Record<
     weight: "25%",
     source: "LLM judge",
     summary:
-      "Follows the 4 two-turn escalation blocks: reserved banter (turns 1–2) → rapport/flirt (3–4) → rising tension (5–6) → takeover (7–8).",
+      "Moves from reserve through rapport and tension to leadership as the relationship progresses. With relationships off, each stage lasts two turns.",
   },
   initiative: {
     weight: "20%",
     source: "LLM judge",
     summary:
-      "Takes decisive physical/narrative control after turn 6 in her signature takeover style—no hovering, stalling, permission-seeking, or choice menus.",
+      "Takes decisive initiative in character once leadership unlocks, or after turn six with relationships off. Avoids hovering, stalling, permission-seeking, and choice menus.",
   },
   craft: {
     weight: "15%",

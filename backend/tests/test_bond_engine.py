@@ -251,6 +251,8 @@ def test_judge_and_direction_wait_for_takeover_threshold(tmp_path, monkeypatch):
     assert scene["tier"] == 4 and scene["heat"] < pace["threshold_points"]
     assert "Lead the expedition" not in prompts[1] and "Take charge" not in prompts[1]
     assert "Stages by turn: [3]" in prompts[2] and "turn six" not in prompts[2]
+    assert "no choice menus or stalling" in prompts[2]
+    assert "after turn six, no choice menus or stalling" in llm.grader_judge_prompt(True)
     scene["heat"] = pace["threshold_points"]
     assert llm.pacing_stage(scene, pace) == 4
     assert (
