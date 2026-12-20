@@ -1,6 +1,7 @@
 import io
 import json
 import random
+import re
 import shutil
 import time
 from uuid import uuid4
@@ -231,6 +232,12 @@ async def generate(ws, cfg, key, stage, options, job):
         stem = safe(options.stem or f"{index:03}")
         file = picture(path, stem + ".png")
         previous = file.stat().st_mtime_ns if file.exists() else None
+        txt = child(path, stem + ".txt")
+        promoted = (
+            re.fullmatch(r"(?:s1_)?outfit_(\d+)_\d+", stem)
+            if stage == "stage1"
+            else None
+        )
         pose = {
             "portrait": "85mm chest-up editorial portrait",
             "stage1": [
@@ -248,6 +255,22 @@ async def generate(ws, cfg, key, stage, options, job):
         if stage == "portrait":
             text = comfy.portrait_prompt(card)
             width, height = 896, 1152
+        elif promoted:
+            # The original outfit may have been replaced in both the card and gallery.
+            caption = txt.read_text("utf-8-sig").strip() if txt.is_file() else ""
+            if not caption:
+                raise ValueError("Restore the lookbook caption before re-rolling")
+            full_body = int(promoted[1]) % 2
+            pose = (
+                "35mm full-body head-to-toe shot"
+                if full_body
+                else "50mm three-quarter body shot"
+            )
+            text = (
+                f"{caption} {pose}, {v['core_visual']}, {v['body_signature']}, "
+                f"soft warm natural daylight, {comfy.EDITORIAL_BEAUTY_SUFFIX}"
+            )
+            width, height = (832, 1216) if full_body else (896, 1152)
         elif stage == "stage2":
             text = (
                 f"Editorial cinema photograph, {pose} of {v['trigger_word']}, {v['core_visual']}, "
@@ -282,8 +305,12 @@ async def generate(ws, cfg, key, stage, options, job):
             else:
                 if previous != (file.stat().st_mtime_ns if file.exists() else None):
                     raise ValueError("Frame changed during generation")
-                txt = child(path, stem + ".txt")
                 old_caption = txt.read_bytes() if txt.exists() else None
+                if promoted and (
+                    not old_caption
+                    or old_caption.decode("utf-8-sig").strip() != caption
+                ):
+                    raise ValueError("Caption changed during generation")
                 if options.frame_index is None or old_caption is None:
                     atomic(txt, caption)
                 try:

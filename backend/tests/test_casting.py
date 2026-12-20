@@ -149,6 +149,19 @@ def test_gallery_lifecycle(studio, monkeypatch):
     assert all(i["outfit_changed"] for i in client.get(CAST).json()["outfits"])
     run(client, "characters/Elena/casting/outfits", outfit_index=0)
     assert [s["stale"] for s in client.get(CAST).json()["outfits"]] == [False, True]
+    run(client, "characters/Elena/casting/outfits", outfit_index=1)
+    for merged in (False, True):
+        if merged:
+            client.post("/api/datasets/Elena/merge-v2").raise_for_status()
+        run(
+            client,
+            "datasets/Elena/generate/stage1",
+            frame_index=shots[1]["seed"],
+            stem=("s1_" if merged else "") + path.stem,
+            merged=merged,
+        )
+        assert shots[1]["caption"] in calls[-1][0][4]
+        assert calls[-1][1]["width"] == 832
     assert client.delete(BASE).is_success
     assert not (ws.data / "casting/elena").exists()
 
