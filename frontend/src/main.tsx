@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
+  Clapperboard,
   BookUser,
   Images,
   ChartNoAxesColumn,
@@ -17,10 +18,25 @@ import Editor from "./Editor";
 import Dataset from "./Dataset";
 import Grader from "./Grader";
 import { Drafter, Settings } from "./Other";
+import Campaigns from "./Campaigns";
 
-const pages = [Editor, Dataset, Grader, Drafter, Settings];
-const icons = [BookUser, Images, ChartNoAxesColumn, WandSparkles, Settings2];
-const labels = ["Roster", "Datasets", "Grader", "Drafter", "Settings"];
+const pages = [Editor, Dataset, Grader, Drafter, Campaigns, Settings];
+const icons = [
+  BookUser,
+  Images,
+  ChartNoAxesColumn,
+  WandSparkles,
+  Clapperboard,
+  Settings2,
+];
+const labels = [
+  "Roster",
+  "Datasets",
+  "Grader",
+  "Drafter",
+  "Campaigns",
+  "Settings",
+];
 function App() {
   const [page, setPage] = useState(0),
     [name, setName] = useState(""),

@@ -3,6 +3,7 @@ import { X, Plus, Trash2, Copy, ArrowUp, ArrowDown } from "lucide-react";
 export type Row = Record<string, any>;
 export type Person = {
   name: string;
+  archetype?: string;
   avatar: string | null;
   tags: string[];
   score: number | null;

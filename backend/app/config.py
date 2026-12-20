@@ -142,6 +142,12 @@ def catalog_path(cards_dir):
 class Settings(BaseModel):
     cards_dir: Path = Path(DEFAULTS["CARDS_DIR"])
     st_chars_dir: Path = Path(DEFAULTS["ST_CHARS_DIR"])
+    campaigns_dir: Path = Field(
+        default_factory=lambda data: data["cards_dir"] / "campaigns"
+    )
+    st_worlds_dir: Path = Field(
+        default_factory=lambda data: data["st_chars_dir"].parent / "worlds"
+    )
     lora_datasets_dir: Path = Path(DEFAULTS["LORA_DATASETS_DIR"])
     wardrobe_catalog_path: Path = Field(
         default_factory=lambda data: catalog_path(data["cards_dir"])
@@ -225,6 +231,8 @@ class Workspace:
         if self.mock:
             self.cfg.cards_dir = self.data / "cards"
             self.cfg.st_chars_dir = self.data / "avatars"
+            self.cfg.campaigns_dir = self.data / "campaigns"
+            self.cfg.st_worlds_dir = self.data / "worlds"
             self.cfg.lora_datasets_dir = self.data / "datasets"
             self.cfg.wardrobe_catalog_path = FIXTURES / "wardrobe_catalog.json"
             self.cfg.preferences_path = FIXTURES / "preferences.json"
@@ -244,8 +252,13 @@ class Workspace:
                 for name in Settings.model_fields:
                     if isinstance(getattr(self.cfg, name), Path):
                         setattr(cfg, name, getattr(self.cfg, name))
-            elif cfg.wardrobe_catalog_path == catalog_path(self.cfg.cards_dir):
-                cfg.wardrobe_catalog_path = catalog_path(cfg.cards_dir)
+            else:
+                if cfg.wardrobe_catalog_path == catalog_path(self.cfg.cards_dir):
+                    cfg.wardrobe_catalog_path = catalog_path(cfg.cards_dir)
+                if cfg.campaigns_dir == self.cfg.cards_dir / "campaigns":
+                    cfg.campaigns_dir = cfg.cards_dir / "campaigns"
+                if cfg.st_worlds_dir == self.cfg.st_chars_dir.parent / "worlds":
+                    cfg.st_worlds_dir = cfg.st_chars_dir.parent / "worlds"
             previous = {p.id: p for p in self.cfg.llm_providers}
             for profile in cfg.llm_providers:
                 old = previous.get(profile.id)

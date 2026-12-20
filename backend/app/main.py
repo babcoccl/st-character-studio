@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
     batches,
+    campaigns,
     cards,
     casting,
     comfy,
@@ -176,6 +177,9 @@ def create_app(workspace=None):
                     if cards.avatar(cfg, card).is_file()
                     else None,
                     tags=card["data"]["tags"],
+                    archetype=card["data"]["extensions"]["escalation_profile"].get(
+                        "archetype", ""
+                    ),
                     lora=version,
                     score=scores.get(key),
                     lint=len(cards.lint(cfg, card, known)),
@@ -183,6 +187,57 @@ def create_app(workspace=None):
                 )
             )
         return result
+
+    @app.get("/api/campaigns")
+    def campaign_list():
+        return campaigns.list_campaigns(ws.cfg)
+
+    @app.post("/api/campaigns")
+    def campaign_create(body: dict = Body(default={})):
+        return campaigns.create_campaign(ws.cfg, body)
+
+    @app.post("/api/campaigns/draft/outline")
+    async def campaign_outline(request: campaigns.Brief):
+        return await campaigns.draft_outline(ws, request)
+
+    @app.get("/api/campaigns/{slug}")
+    def campaign_read(slug: str):
+        return campaigns.read_campaign(ws.cfg, slug)
+
+    @app.put("/api/campaigns/{slug}")
+    def campaign_save(slug: str, body: dict):
+        return campaigns.save_campaign(ws.cfg, slug, body)
+
+    @app.delete("/api/campaigns/{slug}")
+    def campaign_delete(slug: str, remove_exports: bool = False):
+        cfg = ws.cfg
+        campaigns.delete_campaign(
+            cfg, slug, remove_exports, cover=campaigns.cover_path(ws, cfg, slug)
+        )
+        return {"deleted": slug}
+
+    @app.post("/api/campaigns/{slug}/cast/integrate")
+    async def campaign_cast(slug: str, provider_id: str | None = None):
+        return await campaigns.cast_pass(ws, slug, provider_id=provider_id)
+
+    @app.post("/api/campaigns/{slug}/refine")
+    async def campaign_refine(slug: str):
+        return await campaigns.cast_pass(ws, slug, refine=True)
+
+    @app.post("/api/campaigns/{slug}/cover")
+    async def campaign_cover(slug: str):
+        return await campaigns.render_cover(ws, slug)
+
+    @app.get("/api/campaigns/{slug}/cover")
+    def campaign_poster(slug: str):
+        path = campaigns.cover_path(ws, ws.cfg, slug)
+        if not path.is_file():
+            raise HTTPException(404, "No campaign cover")
+        return Response(path.read_bytes(), media_type="image/png")
+
+    @app.post("/api/campaigns/{slug}/compile")
+    def campaign_compile(slug: str):
+        return campaigns.compile_campaign(ws, ws.cfg, slug)
 
     @app.post("/api/characters")
     def create(name: str, duplicate: str = ""):
