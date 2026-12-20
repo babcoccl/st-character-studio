@@ -290,6 +290,25 @@ def test_cleanup_preserves_live_progress_and_replay_input(tmp_path, legacy):
         )
 
 
+def test_late_grade_cannot_rewind_or_revive_progress(studio):
+    ws, client = studio
+    card = cards.read(ws.cfg, "Elena")
+    uid = grade(client)
+    report = client.get(f"{RUNS}/{uid}").json()
+    marker = grader_history.campaign_marker(ws, ws.cfg, "Elena")
+    previous = marker.read_bytes()
+    report.update(id="earlier", started="2000-01-01T00:00:00+00:00")
+    grader_history.record(ws, ws.cfg, report, card)
+    assert marker.read_bytes() == previous
+
+    assert client.delete("/api/characters/Elena").is_success
+    cards.save(ws.cfg, "Elena", card, create=True)
+    replacement = marker.read_bytes()
+    report.update(id="late", started="2099-01-01T00:00:00+00:00")
+    grader_history.record(ws, ws.cfg, report, card)
+    assert marker.read_bytes() == replacement
+
+
 def test_progress_write_failure_rolls_back_new_grade(studio, monkeypatch):
     ws, client = studio
     uid = grade(client)

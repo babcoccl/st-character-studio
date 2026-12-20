@@ -34,13 +34,13 @@ def _save_progress(ws, cfg, report):
         return
     key = report["character"]
     progress = _progress(ws, cfg, key)
+    started = report["started"]
     # A late completion must not undo a newer scene or revive a deleted card.
-    if (
-        outcome.get("lifetime", "") != progress["id"]
-        or report["started"] <= progress.get("started", "")
+    if outcome.get("lifetime", "") != progress["id"] or started <= progress.get(
+        "started", ""
     ):
         return
-    progress.update(started=report["started"], campaign=outcome["campaign"])
+    progress.update(started=started, campaign=outcome["campaign"])
     atomic(campaign_marker(ws, cfg, key), progress)
 
 
