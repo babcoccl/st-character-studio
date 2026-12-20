@@ -70,6 +70,22 @@ def test_story_first_crud(studio):
     assert ok(c.post(ROOT))["chapters"] == []
 
 
+def test_same_id_in_different_campaign_folders_has_independent_covers(studio):
+    ws, c = studio
+    original = ws.cfg.campaigns_dir
+    story = cast_story(c)
+    url = ROOT + "/" + story["id"]
+    ok(c.post(url + "/cover"))
+    cover = c.get(url + "/cover").content
+    ws.cfg.campaigns_dir = ws.data / "other"
+    assert cast_story(c)["id"] == story["id"]
+    assert c.get(url + "/cover").status_code == 404
+    ok(c.post(url + "/cover"))
+    ok(c.delete(url))
+    ws.cfg.campaigns_dir = original
+    assert c.get(url + "/cover").content == cover
+
+
 def test_cast_cover_refine_and_v2_compile(studio, monkeypatch):
     ws, c = studio
     roster = ok(c.get("/api/characters"))

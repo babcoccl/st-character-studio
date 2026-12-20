@@ -210,8 +210,9 @@ def create_app(workspace=None):
 
     @app.delete("/api/campaigns/{slug}")
     def campaign_delete(slug: str, remove_exports: bool = False):
+        cfg = ws.cfg
         campaigns.delete_campaign(
-            ws.cfg, slug, remove_exports, cover=campaigns.cover_path(ws, slug)
+            cfg, slug, remove_exports, cover=campaigns.cover_path(ws, cfg, slug)
         )
         return {"deleted": slug}
 
@@ -229,7 +230,7 @@ def create_app(workspace=None):
 
     @app.get("/api/campaigns/{slug}/cover")
     def campaign_poster(slug: str):
-        path = campaigns.cover_path(ws, slug)
+        path = campaigns.cover_path(ws, ws.cfg, slug)
         if not path.is_file():
             raise HTTPException(404, "No campaign cover")
         return Response(path.read_bytes(), media_type="image/png")

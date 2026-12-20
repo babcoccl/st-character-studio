@@ -6,6 +6,7 @@ import random
 import re
 from datetime import datetime, timezone
 from hashlib import sha256
+from pathlib import Path
 
 from fastapi import HTTPException
 from PIL import Image, ImageDraw
@@ -94,8 +95,14 @@ def campaign_path(cfg, slug):
     return cards.child(cfg.campaigns_dir, cards.safe(slug) + ".json")
 
 
-def cover_path(ws, slug):
-    return cards.child(cards.child(ws.data / "campaigns", slug), "cover.png")
+def cover_path(ws, cfg, slug):
+    root = ws.data / "campaigns"
+    default = root if ws.mock else Path(config.DEFAULTS["CARDS_DIR"]) / "campaigns"
+    folder = cfg.campaigns_dir.resolve()
+    if folder != default.resolve():
+        namespace = sha256(folder.as_uri().encode()).hexdigest()[:24]
+        root = cards.child(cards.child(root, ".folders"), namespace)
+    return cards.child(cards.child(root, slug), "cover.png")
 
 
 def read_campaign(cfg, slug):
@@ -202,7 +209,7 @@ async def render_cover(ws, slug):
         if read_campaign(cfg, slug)["updated"] != story["updated"]:
             raise HTTPException(409, "Campaign changed during rendering")
         story.update(cover_file="cover.png", updated=now(), last_compiled=None)
-        write_assets({cover_path(ws, slug): raw, campaign_path(cfg, slug): story})
+        write_assets({cover_path(ws, cfg, slug): raw, campaign_path(cfg, slug): story})
         return story
 
 
@@ -491,7 +498,7 @@ def compile_campaign(ws, cfg, slug):
         last = check_exports(cfg, slug, paths)
         card, world = director(story, manifest, cast, paths["world_json_path"].stem)
         warnings = []
-        cover = cover_path(ws, slug)
+        cover = cover_path(ws, cfg, slug)
         if not cover.is_file():
             warnings.append("Using placeholder cover")
         if not card["data"]["first_mes"]:
