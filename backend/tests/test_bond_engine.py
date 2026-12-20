@@ -176,11 +176,27 @@ def test_comparison_replays_original_campaign_without_advancing_it(tmp_path):
         )
         return json.loads((ws.data / "grader_runs" / (uid + ".json")).read_bytes())
 
+    card = cards.read(ws.cfg, "Elena")
+    profile = card["data"]["extensions"]["relationship_profile"]
+    profile["need_pool"] = [
+        dict(id="original", label="A laugh", boost_tags=["shared_humor"])
+    ]
+    cards.save(ws.cfg, "Elena", card)
     run("fresh", 8)
     original = run("continue", 1)
     run("fresh", 1)
     comparison = run("continue", 1, original["id"])
     assert comparison["relationship"] == original["relationship"]
+    profile["need_pool"] = [
+        dict(id="new", label="Curiosity", boost_tags=["thoughtful_question"])
+    ]
+    cards.save(ws.cfg, "Elena", card)
+    updated = run("continue", 1, original["id"])["relationship"]["scene"]
+    assert updated["tonights_need"] == "new" and updated["need_hits"] == 1
+    profile["need_pool"] = []
+    cards.save(ws.cfg, "Elena", card)
+    removed = run("continue", 1, original["id"])["relationship"]["scene"]
+    assert removed["tonights_need"] is None
     assert not run("continue", 1)["relationship"]["campaign"]["memories"]
 
 

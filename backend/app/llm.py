@@ -289,7 +289,9 @@ def start_relationship(ws, cfg, key, scenario, profile):
                 campaign["discovered_preferences"].append(pref["id"])
     scene = bond.create_initial_scene_state(profile, campaign)
     if replay:
-        scene["tonights_need"] = replay["relationship"]["scene"]["tonights_need"]
+        original_need = replay["relationship"]["scene"]["tonights_need"]
+        if any(need["id"] == original_need for need in profile.get("need_pool", [])):
+            scene["tonights_need"] = original_need
     scene["public"] = scenario.public_scene
     return dict(campaign=campaign, scene=scene), lifetime
 
