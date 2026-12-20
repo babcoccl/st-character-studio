@@ -193,6 +193,13 @@ def test_comparison_replays_original_campaign_without_advancing_it(tmp_path):
     cards.save(ws.cfg, "Elena", card)
     updated = run("continue", 1, original["id"])["relationship"]["scene"]
     assert updated["tonights_need"] == "new" and updated["need_hits"] == 1
+    profile["need_pool"].append(
+        dict(id="another", label="Support", boost_tags=["offers_support"])
+    )
+    cards.save(ws.cfg, "Elena", card)
+    first = run("continue", 1, original["id"])["relationship"]
+    assert first["scene"]["tonights_need"] in {"new", "another"}
+    assert run("continue", 1, original["id"])["relationship"] == first
     profile["need_pool"] = []
     cards.save(ws.cfg, "Elena", card)
     removed = run("continue", 1, original["id"])["relationship"]["scene"]

@@ -287,7 +287,9 @@ def start_relationship(ws, cfg, key, scenario, profile):
                 and pref["id"] not in campaign["discovered_preferences"]
             ):
                 campaign["discovered_preferences"].append(pref["id"])
-    scene = bond.create_initial_scene_state(profile, campaign)
+    # Keep replacement needs stable across comparisons of the same source run.
+    rng = random.Random(replay["id"]).random if replay else random.random
+    scene = bond.create_initial_scene_state(profile, campaign, rng)
     if replay:
         original_need = replay["relationship"]["scene"]["tonights_need"]
         if any(need["id"] == original_need for need in profile.get("need_pool", [])):
