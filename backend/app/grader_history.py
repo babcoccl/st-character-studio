@@ -19,9 +19,86 @@ def campaign_marker(ws, cfg, key):
     )
 
 
-def character_lifetime(ws, cfg, key):
+def _progress(ws, cfg, key):
     marker = campaign_marker(ws, cfg, key)
-    return json.loads(marker.read_bytes())["id"] if marker.exists() else ""
+    return json.loads(marker.read_bytes()) if marker.exists() else {"id": ""}
+
+
+def character_lifetime(ws, cfg, key):
+    return _progress(ws, cfg, key)["id"]
+
+
+def _save_progress(ws, cfg, report):
+    outcome = report.get("relationship")
+    if not outcome or report["scenario"].get("replay_of"):
+        return
+    key = report["character"]
+    progress = _progress(ws, cfg, key)
+    # A late completion must not undo a newer scene or revive a deleted card.
+    if (
+        outcome.get("lifetime", "") != progress["id"]
+        or report["started"] <= progress.get("started", "")
+    ):
+        return
+    progress.update(started=report["started"], campaign=outcome["campaign"])
+    atomic(campaign_marker(ws, cfg, key), progress)
+
+
+def _relationship_reports(ws, cfg, characters):
+    roster = cards.roster_id(cfg)
+    reports = defaultdict(dict)
+    for path in (ws.data / "grader_runs").glob("*.json"):
+        report = json.loads(path.read_bytes())
+        if report.get("roster_id") != roster or not report.get("relationship"):
+            continue
+        character = (report["character"], report["relationship"].get("lifetime", ""))
+        if character in characters:
+            reports[character][report["id"]] = report
+    return reports
+
+
+def _prior_report(reports, replay=None):
+    # Older reports only stored outcomes. Reconstruct the original scene's input.
+    if replay:
+        replay = reports.get(replay["scenario"].get("replay_of"), replay)
+    return max(
+        (
+            report
+            for report in reports.values()
+            if not report["scenario"].get("replay_of")
+            and (not replay or report["created"] < replay["started"])
+        ),
+        key=lambda report: report["started"],
+        default=None,
+    )
+
+
+def starting_campaign(ws, cfg, key, lifetime, replay):
+    if replay and "initial_campaign" in replay:
+        return replay["initial_campaign"]
+    if not replay:
+        progress = _progress(ws, cfg, key)
+        if progress["id"] == lifetime and "campaign" in progress:
+            return progress["campaign"]
+    character = (key, lifetime)
+    reports = _relationship_reports(ws, cfg, {character})[character]
+    prior = _prior_report(reports, replay)
+    return prior["relationship"]["campaign"] if prior else None
+
+
+def _preserve_legacy_progress(ws, reports):
+    latest = _prior_report(reports)
+    if latest:
+        _save_progress(ws, ws.cfg, latest)
+    for item in reports.values():
+        if (
+            "initial_campaign" in item
+            or item["scenario"].get("relationship") != "continue"
+        ):
+            continue
+        prior = _prior_report(reports, item)
+        item["initial_campaign"] = prior["relationship"]["campaign"] if prior else None
+        atomic(report_path(ws, item["id"]), item)
 
 
 def report_path(ws, uid):
@@ -44,14 +121,17 @@ def backup_path(ws, key):
     return path
 
 
-def record(ws, report, card):
+def record(ws, cfg, report, card):
     with LOCK:
         uid = report["id"]
         snapshot = snapshot_path(ws, uid)
+        path = report_path(ws, uid)
         atomic(snapshot, card)
         try:
-            atomic(report_path(ws, uid), report)
+            atomic(path, report)
+            _save_progress(ws, cfg, report)
         except Exception:
+            path.unlink(missing_ok=True)
             snapshot.unlink(missing_ok=True)
             raise
 
@@ -105,9 +185,20 @@ def summaries(ws):
         return sorted(rows, key=lambda r: (r["created"], r["id"]), reverse=True)
 
 
-def delete(ws, uid):
-    with LOCK:
-        detail(ws, uid)
+def _delete_runs(ws, ids):
+    # Resolve legacy dependencies once per character before removing any source.
+    legacy = set()
+    for uid in ids:
+        item = detail(ws, uid)
+        if item.get("relationship") and "initial_campaign" not in item:
+            legacy.add((item["character"], item["relationship"].get("lifetime", "")))
+    if legacy:
+        for (key, lifetime), reports in _relationship_reports(
+            ws, ws.cfg, legacy
+        ).items():
+            if lifetime == character_lifetime(ws, ws.cfg, key):
+                _preserve_legacy_progress(ws, reports)
+    for uid in ids:
         report = report_path(ws, uid)
         snapshot = snapshot_path(ws, uid)
         previous = report.read_bytes()
@@ -117,6 +208,11 @@ def delete(ws, uid):
         except Exception:
             atomic(report, previous)
             raise
+
+
+def delete(ws, uid):
+    with LOCK:
+        _delete_runs(ws, [uid])
         return dict(deleted=uid)
 
 
@@ -166,8 +262,7 @@ def cleanup(ws, request):
                 request.expected_ids
             ):
                 raise HTTPException(409, "History changed. Preview cleanup again.")
-            for uid in ids:
-                delete(ws, uid)
+            _delete_runs(ws, ids)
         return dict(
             deleted_count=len(ids), deleted_ids=ids, kept_count=len(rows) - len(ids)
         )

@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import cards, llm
+from app import cards, grader_history, llm
 from app.config import Workspace, atomic
 from app.main import create_app
 from test_workbench import other_roster, run
@@ -236,6 +236,79 @@ def test_pruned_original_still_allows_replay(studio):
     report = client.get(f"{RUNS}/{second}").json()
     assert report["replay_source"] == second
     run(client, "grader/run", **dict(scenario, replay_of=report["replay_source"]))
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_cleanup_preserves_live_progress_and_replay_input(tmp_path, legacy):
+    ws = Workspace(tmp_path, mock=True)
+
+    def scene(client, mode, turns, replay_of=None):
+        (uid,) = run(
+            client,
+            "grader/run",
+            characters=["Elena"],
+            persona="Curious",
+            turns=turns,
+            relationship=mode,
+            replay_of=replay_of,
+        )
+        return client.get(f"{RUNS}/{uid}").json()
+
+    with TestClient(create_app(ws)) as client:
+        first = scene(client, "fresh", 8)
+        latest = scene(client, "continue", 8)
+        replay = scene(client, "continue", 1, latest["id"])
+        live = latest["relationship"]["campaign"]
+        assert live["memories"] and live != replay["relationship"]["campaign"]
+        marker = grader_history.campaign_marker(ws, ws.cfg, "Elena")
+        if legacy:
+            marker.unlink()
+            for path in (ws.data / "grader_runs").glob("*.json"):
+                report = json.loads(path.read_bytes())
+                del report["initial_campaign"]
+                atomic(path, report)
+
+        body = dict(mode="keep_latest", keep_per_character=1, preserve_best=False)
+        preview = client.post(RUNS + "/cleanup", json=dict(body, dry_run=True)).json()
+        assert set(preview["deleted_ids"]) == {first["id"], latest["id"]}
+        assert marker.exists() != legacy
+        assert client.post(RUNS + "/cleanup", json=body).json() == preview
+        again = scene(client, "continue", 1, replay["id"])
+        assert again["initial_campaign"] == first["relationship"]["campaign"]
+        assert again["relationship"] == replay["relationship"]
+        for report in (replay, again):
+            assert client.delete(f"{RUNS}/{report['id']}").is_success
+        assert client.get(RUNS).json() == []
+
+    with TestClient(create_app(Workspace(tmp_path, mock=True))) as client:
+        continued = scene(client, "continue", 1)
+        assert continued["initial_campaign"] == live
+        assert client.delete(f"{RUNS}/{continued['id']}").is_success
+        assert (
+            scene(client, "continue", 1)["initial_campaign"]
+            == continued["relationship"]["campaign"]
+        )
+
+
+def test_progress_write_failure_rolls_back_new_grade(studio, monkeypatch):
+    ws, client = studio
+    uid = grade(client)
+    marker = grader_history.campaign_marker(ws, ws.cfg, "Elena")
+    previous = marker.read_bytes()
+    report = client.get(f"{RUNS}/{uid}").json()
+    report.update(id="next", started="2099-01-01T00:00:00+00:00")
+
+    def fail_progress(path, content):
+        if path == marker:
+            raise OSError("Cannot save progress")
+        atomic(path, content)
+
+    monkeypatch.setattr(grader_history, "atomic", fail_progress)
+    with pytest.raises(OSError, match="Cannot save progress"):
+        grader_history.record(ws, ws.cfg, report, cards.read(ws.cfg, "Elena"))
+    assert marker.read_bytes() == previous
+    assert not grader_history.report_path(ws, "next").exists()
+    assert not grader_history.snapshot_path(ws, "next").exists()
 
 
 def test_batch_hydration_after_pruning(studio):

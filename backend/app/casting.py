@@ -11,8 +11,9 @@ from uuid import NAMESPACE_URL, uuid5
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, NonNegativeInt, model_validator
 
-from . import cards, comfy, datasets, grader_history
+from . import cards, comfy, datasets
 from .config import LOCK, atomic
+from .grader_history import character_lifetime
 
 
 class Faces(BaseModel):
@@ -106,14 +107,9 @@ def clear(ws, cfg, key):
         shutil.rmtree(path)
 
 
-def _lifetime(ws, cfg, key):
-    marker = grader_history.campaign_marker(ws, cfg, key)
-    return marker.read_bytes() if marker.exists() else b""
-
-
 def _store(ws, cfg, key, lifetime, section, seed, raw, *, initial=False, **metadata):
     with LOCK:
-        if _lifetime(ws, cfg, key) != lifetime:
+        if character_lifetime(ws, cfg, key) != lifetime:
             raise HTTPException(409, "Character deleted during render")
         cards.read(cfg, key)
         data = manifest(ws, cfg, key)
@@ -216,7 +212,7 @@ def delete_face(ws, key, face_id):
 async def generate_faces(ws, cfg, key, request, job, *, new_card=None, commit=None):
     with LOCK:
         card = new_card or cards.read(cfg, key)
-        lifetime = _lifetime(ws, cfg, key)
+        lifetime = character_lifetime(ws, cfg, key)
         if request.visual_profile:
             cards.overlay(cards.visual(card), request.visual_profile)
             cards.Card.model_validate(card)
@@ -264,7 +260,7 @@ def indices(ws, cfg, key, request):
 async def generate_outfit_previews(ws, cfg, key, ids, job):
     with LOCK:
         card = cards.read(cfg, key)
-        lifetime = _lifetime(ws, cfg, key)
+        lifetime = character_lifetime(ws, cfg, key)
         data = manifest(ws, cfg, key)
         face_id = data["selected_face_id"]
         avatar = cards.avatar(cfg, card)

@@ -306,21 +306,9 @@ def start_relationship(ws, cfg, key, scenario, profile, lifetime):
         ):
             raise ValueError("Choose a report for the current character")
     if scenario.relationship == "continue":
-        latest = ""
-        for path in (ws.data / "grader_runs").glob("*.json"):
-            report = json.loads(path.read_bytes())
-            outcome = report.get("relationship")
-            if (
-                outcome
-                and report["character"] == key
-                and report.get("roster_id") == roster_id
-                and outcome["lifetime"] == lifetime
-                and not report["scenario"].get("replay_of")
-                and (not replay or report["created"] < replay["started"])
-                and report["started"] > latest
-            ):
-                latest = report["started"]
-                campaign = outcome["campaign"]
+        campaign = (
+            grader_history.starting_campaign(ws, cfg, key, lifetime, replay) or campaign
+        )
         for pref in profile["preferences"]:
             if (
                 not pref["hidden"]
@@ -414,6 +402,7 @@ async def grade(ws, cfg, key, scenario, job):
         )
         with LOCK:
             state = start_relationship(ws, cfg, key, scenario, relationship, lifetime)
+        initial_campaign = state["campaign"]
         known = set(state["campaign"]["discovered_preferences"])
         hidden = {p["id"] for p in relationship["preferences"] if p["hidden"]}
         unlocked = {}
@@ -563,6 +552,7 @@ async def grade(ws, cfg, key, scenario, job):
         rules=rules,
     )
     if relationship:
+        report["initial_campaign"] = initial_campaign
         discovered = (
             hidden.intersection(state["campaign"]["discovered_preferences"]) - known
         )
@@ -578,7 +568,7 @@ async def grade(ws, cfg, key, scenario, job):
             unlocked=list(unlocked.values()),
             memories=formed,
         )
-    grader_history.record(ws, report, card)
+    grader_history.record(ws, cfg, report, card)
     return run_id
 
 
