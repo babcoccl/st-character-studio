@@ -373,6 +373,19 @@ def director(story, manifest, cast, world_name):
     lore = "\n".join(
         f"{row['name']}: {v2_content(row['content'])}" for row in story["world_lore"]
     )
+    guide = [
+        "Start in chapter one. Keep future beats private. Follow the current chapter "
+        "and wait for explicit player confirmation before advancing."
+    ]
+    for chapter in manifest["chapters"]:
+        names = ", ".join(cast[key]["name"] for key in chapter["active_roles"])
+        guide.append(
+            f"Chapter {chapter['number']} — {chapter['title']} at {chapter['location']}\n"
+            f"On stage: {names or 'No cast'}. Pacing: {chapter['heat_policy'].replace('_', ' ')}\n"
+            f"Objective: {chapter['objective']}\n"
+            f"Beats: {' → '.join(chapter['beats'])}\n"
+            f"Exit condition: {chapter['exit_condition']}"
+        )
     description = "\n\n".join(
         [
             story["premise"],
@@ -380,6 +393,7 @@ def director(story, manifest, cast, world_name):
             "World\n" + lore,
             "Cast\n" + roster,
             "Pair dynamics\n" + dynamics,
+            "\n\n".join(guide),
             "Director rules\n" + story["director_rules"],
         ]
     )

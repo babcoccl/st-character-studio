@@ -146,6 +146,11 @@ def test_cast_cover_refine_and_v2_compile(studio, monkeypatch):
     assert data["post_history_instructions"] == "Stay on deck."
     assert data["extensions"]["world"] == worldfile.stem
     manifest = data["extensions"]["campaign_manifest"]
+    assert "On stage: Elena, Julian." in data["description"]
+    for chapter in manifest["chapters"]:
+        assert chapter["objective"] in data["description"]
+        assert chapter["exit_condition"] in data["description"]
+        assert all(beat in data["description"] for beat in chapter["beats"])
     assert manifest["id"] == slug and len(manifest["roles"]) == 3
     role = manifest["roles"][0]
     assert (
