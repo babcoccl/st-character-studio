@@ -224,6 +224,8 @@ def test_export_rollback_rename_and_external_edits(studio, monkeypatch):
         assert not any(p.exists() for p in paths.values())
         assert ok(c.get(url)) == story
     ok(c.post(url + "/compile"))
+    cards.save(ws.cfg, story["title"], cards.blank(story["title"]), create=True)
+    assert c.post(url + "/compile").status_code == 409
     ok(c.put(url, json={**ok(c.get(url)), "title": "Renamed"}))
     new = ok(c.post(url + "/compile"))
     assert Path(new["card_png_path"]).is_file()

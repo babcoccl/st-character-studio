@@ -473,12 +473,6 @@ def receipt_path(cfg, slug):
 
 
 def check_exports(cfg, slug, paths):
-    # A matching filename alone never grants ownership of a solo avatar.
-    png = paths.get("card_png_path")
-    if png and any(cards.avatar(cfg, card) == png for _, card in cards.roster(cfg)):
-        raise HTTPException(
-            409, f"Campaign filename is reserved by a solo character: {png}"
-        )
     receipt = receipt_path(cfg, slug)
     last = json.loads(receipt.read_bytes()) if receipt.exists() else {}
     hashes = last.get("hashes", {})
@@ -518,6 +512,11 @@ def compile_campaign(ws, cfg, slug):
         cast = resolve_cast(cfg, story)
         manifest = ensemble(story, cast)
         paths = export_paths(cfg, slug, story["title"])
+        destination = paths["card_png_path"]
+        if any(cards.avatar(cfg, card) == destination for _, card in cards.roster(cfg)):
+            raise HTTPException(
+                409, f"Campaign filename is reserved by a solo character: {destination}"
+            )
         last = check_exports(cfg, slug, paths)
         card, world = director(story, manifest, cast, paths["world_json_path"].stem)
         warnings = []
