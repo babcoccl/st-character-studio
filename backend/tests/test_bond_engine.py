@@ -163,9 +163,16 @@ def test_comparison_replays_original_campaign_without_advancing_it(tmp_path):
     create_app(ws)
 
     def run(mode, turns, replay_of=None):
-        scenario = llm.Scenario(characters=["Elena"], persona="Curious",
-                                relationship=mode, turns=turns, replay_of=replay_of)
-        uid = asyncio.run(llm.grade(ws, ws.cfg, "Elena", scenario, dict(logs=[], current=0)))
+        scenario = llm.Scenario(
+            characters=["Elena"],
+            persona="Curious",
+            relationship=mode,
+            turns=turns,
+            replay_of=replay_of,
+        )
+        uid = asyncio.run(
+            llm.grade(ws, ws.cfg, "Elena", scenario, dict(logs=[], current=0))
+        )
         return json.loads((ws.data / "grader_runs" / (uid + ".json")).read_bytes())
 
     run("fresh", 8)
@@ -180,27 +187,38 @@ def test_direction_uses_simulated_milestones():
     data = cards.blank("Ada")["data"]
     milestones = data["extensions"]["escalation_profile"]["milestones"]
     milestones[5]["unlock_behavior"] = "Reveal the route."
-    late, _ = llm.direction(data, 7, [], {}, scene={"tier": 2, "heat": 40}, post_threshold_note="Lead now")
+    late, _ = llm.direction(
+        data, 7, [], {}, scene={"tier": 2, "heat": 40}, post_threshold_note="Lead now"
+    )
     assert "Lead now" not in late and "Build rapport" in late
-    early, _ = llm.direction(data, 1, [], {}, scene={"tier": 6, "heat": 160}, post_threshold_note="Lead now")
+    early, _ = llm.direction(
+        data, 1, [], {}, scene={"tier": 6, "heat": 160}, post_threshold_note="Lead now"
+    )
     assert "Reveal the route" in early and "Lead now" in early
 
 
 def test_live_classifier_routes_only_the_classification_contract(tmp_path, monkeypatch):
     ws = Workspace(tmp_path, False)
+    ws.cfg.routing.grader_provider_id = "devin_cli_astra"
+    providers = []
     profile = draft.starter_relationship()
     move = FIXTURE["base"] | {"tags": ["active_listening"]}
 
     async def complete(provider, system, user, contract):
-        assert provider.id == ws.cfg.routing.grader_provider_id
+        providers.append(provider.id)
         assert contract["additionalProperties"] is False
         assert set(contract["required"]) == set(move)
-        assert contract["properties"]["tags"]["items"]["enum"] == engine.INTERACTION_TAGS
+        assert (
+            contract["properties"]["tags"]["items"]["enum"] == engine.INTERACTION_TAGS
+        )
         payload = json.loads(user)
         assert payload["preferences"][0] == ["pref_curiosity", "Curiosity"]
         assert payload["conversation"][-1]["content"] == "I'm listening."
+        if provider.provider_type == "cli_command":
+            return move | {"tags": ["active_listening", "active_listening"]}
         return move
 
     monkeypatch.setattr(llm.llm_provider, "complete_json", complete)
     history = [dict(role="user", content="I'm listening.")]
     assert asyncio.run(llm.classify(ws, ws.cfg, profile, history, 0)) == move
+    assert providers == ["devin_cli_astra", ws.cfg.routing.fallback_provider_id]

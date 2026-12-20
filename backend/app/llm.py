@@ -308,24 +308,19 @@ async def classify(ws, cfg, profile, history, index):
         preferences=[(p["id"], p["label"]) for p in profile["preferences"]],
         limits=[(p["id"], p["label"]) for p in profile["limits"]],
     )
-    return await ask(
-        (cfg, cfg.routing.grader_provider_id),
-        False,
-        [
-            dict(
-                role="system",
-                content=(
-                    "Classify only the final user move in this fictional scene. Use distinct matching tags "
-                    "and only supplied IDs. Estimate effort and personalization from 0 to 100 and small "
-                    "signed shifts in conversation style. For significant events include a short, SFW "
-                    "memory sentence. Never assign relationship scores."
-                ),
-            ),
-            dict(role="user", content=json.dumps(payload)),
-        ],
-        {},
-        contract,
+    system = (
+        "Classify only the final user move in this fictional scene. Use distinct matching tags "
+        "and only supplied IDs. Estimate effort and personalization from 0 to 100 and small "
+        "signed shifts in conversation style. For significant events include a short, SFW "
+        "memory sentence. Never assign relationship scores."
     )
+
+    async def execute(provider):
+        raw = await llm_provider.complete_json(provider, system, json.dumps(payload), contract)
+        return bond.Classification.model_validate(raw).model_dump()
+
+    result, _ = await llm_provider.routed(cfg, cfg.routing.grader_provider_id, execute)
+    return result
 
 
 async def grade(ws, cfg, key, scenario, job):
