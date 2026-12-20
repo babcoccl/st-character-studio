@@ -306,7 +306,7 @@ async def generate_outfit_previews(ws, cfg, key, ids, job):
 def promote_to_stage1(ws, key, outfit_id):
     with LOCK:
         cfg = ws.cfg
-        cards.read(cfg, key)
+        card = cards.read(cfg, key)
         shot = _entry(manifest(ws, cfg, key)["outfits"], outfit_id)
         source = datasets.picture(folder(ws, cfg, key), shot["filename"])
         path = datasets.folder(cfg, key, "stage1")
@@ -314,10 +314,15 @@ def promote_to_stage1(ws, key, outfit_id):
         caption = cards.child(path, dest.stem + ".txt")
         if dest.exists() or caption.exists():
             raise HTTPException(409, "Already in Stage-1")
+        recipe = cards.child(path.parent, path.name + "_zit.yaml")
         atomic(caption, shot["caption"])
         try:
             atomic(dest, source.read_bytes())
+            if not recipe.exists():
+                trigger = cards.visual(card)["trigger_word"]
+                atomic(recipe, datasets.training(path.name, trigger, False))
         except Exception:
+            dest.unlink(missing_ok=True)
             caption.unlink(missing_ok=True)
             raise
         return dict(filename=dest.name)

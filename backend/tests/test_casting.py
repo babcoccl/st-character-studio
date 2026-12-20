@@ -199,6 +199,26 @@ def test_avatar_filename_change_invalidates_selection(studio, monkeypatch):
     assert client.get(CAST).json()["outfits"][0]["stale"]
 
 
+def test_first_promotion_creates_stage1_recipe(studio):
+    ws, client = studio
+    key = "Amara"
+    client.post(
+        "/api/characters/Amara/wardrobe/apply-catalog",
+        json=dict(collection_id=1, mode="replace"),
+    ).raise_for_status()
+    run(client, "characters/Amara/casting/outfits", count=2)
+    path = datasets.folder(ws.cfg, key, "stage1")
+    recipe = path.parent / (path.name + "_zit.yaml")
+    assert not path.exists()
+    endpoint = "/api/characters/Amara/casting/outfits/"
+    client.post(endpoint + "outfit_00/promote-stage1").raise_for_status()
+    trigger = cards.visual(cards.read(ws.cfg, key))["trigger_word"]
+    assert recipe.read_text() == datasets.training(path.name, trigger, False)
+    recipe.write_text("custom recipe")
+    client.post(endpoint + "outfit_01/promote-stage1").raise_for_status()
+    assert recipe.read_text() == "custom recipe"
+
+
 def test_batch_grades_saved_character_when_lookbook_fails(studio, monkeypatch):
     _, client = studio
     render = comfy.render
