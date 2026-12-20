@@ -93,7 +93,16 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await expect(history.locator(".run-meta b")).toHaveText(["Run #2", "Run #1"]);
   await history.last().getByRole("button", { name: "Inspect" }).click();
   await expect(page.locator(".evaluation")).toContainText("A · Elena #1");
-  await button("Expand Amara history").click();
+  const search = page.getByLabel("Filter by character");
+  await search.fill("Amara");
+  await button("Expand all").click();
+  await search.clear();
+  await expect(history).toHaveCount(4);
+  await search.fill("Elena");
+  await button("Collapse all").click();
+  await search.clear();
+  await expect(button("Collapse Amara history")).toBeVisible();
+  await button("Expand Elena history").click();
   await history
     .filter({ has: page.getByLabel("Select Amara run 1") })
     .getByRole("button", { name: "Compare" })

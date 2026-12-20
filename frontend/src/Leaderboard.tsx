@@ -56,7 +56,7 @@ export default function Leaderboard({
     [character, filter] = useState(""),
     [sort, setSort] = useState<SortKey>("overall"),
     [desc, reverse] = useState(true),
-    [expanded, setExpanded] = useState<string[]>([]),
+    [expanded, setExpanded] = useState(new Set<string>()),
     [selected, check] = useState<string[]>([]),
     [restore, setRestore] = useState<HistoryRun>(),
     [deleting, setDeleting] = useState(false),
@@ -98,13 +98,14 @@ export default function Leaderboard({
     if (selected.length) filter("");
   }
   const allExpanded =
-    rows.length > 0 && rows.every((r) => expanded.includes(r.character));
-  function toggle(name: string) {
-    setExpanded(
-      expanded.includes(name)
-        ? expanded.filter((n) => n !== name)
-        : [...expanded, name],
-    );
+    rows.length > 0 && rows.every((r) => expanded.has(r.character));
+  function toggle(targets: HistoryRun[], open: boolean) {
+    const next = new Set(expanded);
+    for (const { character } of targets) {
+      if (open) next.add(character);
+      else next.delete(character);
+    }
+    setExpanded(next);
   }
   async function remove(run: HistoryRun) {
     if (
@@ -238,9 +239,7 @@ export default function Leaderboard({
         {grouped ? (
           <button
             disabled={!rows.length}
-            onClick={() =>
-              setExpanded(allExpanded ? [] : rows.map((r) => r.character))
-            }
+            onClick={() => toggle(rows, !allExpanded)}
           >
             {allExpanded ? "Collapse all" : "Expand all"}
           </button>
@@ -346,7 +345,7 @@ export default function Leaderboard({
               const active = grouped
                 ? primary?.character === run.character
                 : primary?.id === run.id;
-              const open = grouped && expanded.includes(run.character);
+              const open = grouped && expanded.has(run.character);
               return (
                 <Fragment key={grouped ? run.character : run.id}>
                   <tr
@@ -361,7 +360,7 @@ export default function Leaderboard({
                           aria-expanded={open}
                           onClick={(e) => {
                             e.stopPropagation();
-                            toggle(run.character);
+                            toggle([run], !open);
                           }}
                         >
                           {open ? <ChevronDown /> : <ChevronRight />}
@@ -396,7 +395,7 @@ export default function Leaderboard({
                             aria-expanded={open}
                             onClick={(e) => {
                               e.stopPropagation();
-                              toggle(run.character);
+                              toggle([run], !open);
                             }}
                           >
                             {run.count} {run.count === 1 ? "run" : "runs"}
