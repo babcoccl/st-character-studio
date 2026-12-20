@@ -29,8 +29,21 @@ def character_lifetime(ws, cfg, key):
     return _progress(ws, cfg, key)["id"]
 
 
-def reset_character(ws, key):
-    atomic(campaign_marker(ws, ws.cfg, key), dict(id=uuid4().hex))
+def reset_character(ws, key, *, card_path=None):
+    marker = campaign_marker(ws, ws.cfg, key)
+    previous = marker.read_bytes() if marker.is_file() else None
+    atomic(marker, dict(id=uuid4().hex))
+    # Orphan cleanup already observed a missing card. For Studio deletion,
+    # keep the undo point until the card is gone and roll back a failed unlink.
+    if card_path is not None:
+        try:
+            card_path.unlink(missing_ok=True)
+        except OSError:
+            if previous is None:
+                marker.unlink(missing_ok=True)
+            else:
+                atomic(marker, previous)
+            raise
     if can_undo(ws, key):
         backup_path(ws, key).unlink()
 

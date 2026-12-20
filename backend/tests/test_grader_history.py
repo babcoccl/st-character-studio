@@ -121,6 +121,31 @@ def test_diff_restore_exact_json_preserve_current_portrait_and_undo(studio):
     assert client.post(UNDO).status_code == 404
 
 
+def test_failed_character_delete_preserves_undo_and_progress(studio, monkeypatch):
+    ws, client = studio
+    uid = grade(client)
+    cards.save(ws.cfg, "Elena", {"data": {"description": "An art restorer."}})
+    assert client.post(f"{RUNS}/{uid}/restore").is_success
+    marker = grader_history.campaign_marker(ws, ws.cfg, "Elena")
+    previous = marker.read_bytes()
+    path = ws.cfg.cards_dir / "Elena.json"
+    saved = path.read_bytes()
+    unlink = type(path).unlink
+
+    def locked(target, **kwargs):
+        if target == path:
+            raise PermissionError("Card is locked")
+        return unlink(target, **kwargs)
+
+    monkeypatch.setattr(type(path), "unlink", locked)
+    response = client.delete("/api/characters/Elena")
+    assert response.status_code == 422 and response.json()["detail"] == "Card is locked"
+    assert path.read_bytes() == saved
+    assert marker.read_bytes() == previous
+    assert client.post(UNDO).is_success
+    assert cards.read(ws.cfg, "Elena")["data"]["description"] == "An art restorer."
+
+
 def test_restore_and_undo_without_a_portrait(studio):
     ws, client = studio
     assert client.post("/api/characters", params={"name": "Morgan"}).is_success
