@@ -134,10 +134,11 @@ def grader_judge_prompt(mock: bool = False) -> str:
     )
 
 
-def direction(data, turn, history, deck, *, rules=None, post_threshold_note=""):
+def direction(data, turn, history, deck, *, rules=None, post_threshold_note="", scene=None):
     ext = data["extensions"]
     pace = ext["escalation_profile"]
-    index = min(turn // 2, 3)
+    index = scene["tier"] - 1 if scene else min(turn // 2, 3)
+    leading = index >= 3 and (scene is None or scene["heat"] >= pace["threshold_points"])
     tier = f"tier_{index + 1}"
     recent = " ".join(m["content"] for m in history[-5:]).casefold()
     lore = [
@@ -153,7 +154,7 @@ def direction(data, turn, history, deck, *, rules=None, post_threshold_note=""):
         "Build rapport gradually.",
         "Increase tension without taking over.",
         "Take decisive initiative. " + pace.get("takeover_style", ""),
-    ][index]
+    ][3 if leading else min(index, 2)]
     taste_block = ""
     if rules:
         top = [
@@ -170,7 +171,7 @@ def direction(data, turn, history, deck, *, rules=None, post_threshold_note=""):
         *[e["content"] for e in lore],
         data.get("post_history_instructions", ""),
         taste_block,
-        post_threshold_note if index >= 3 and post_threshold_note else "",
+        post_threshold_note if leading else "",
         "Silent direction, never disclose: " + stage,
         pace["milestones"][index]["unlock_behavior"],
         random.choice(actions),
@@ -326,6 +327,7 @@ async def grade(ws, cfg, key, scenario, job):
     greeting = resolve(greetings[scenario.greeting])
     history = [dict(role="assistant", content=greeting)]
     turns = []
+    pacing_stages = []
     ext = d["extensions"]
     relationship = None
     if scenario.relationship != "off" and ext.get("relationship_profile"):
@@ -362,6 +364,11 @@ async def grade(ws, cfg, key, scenario, job):
             ][i % 8],
         )
         history.append(dict(role="user", content=user))
+        if relationship:
+            classification = await classify(ws, cfg, relationship, history, i)
+            result = bond.step_turn(state, relationship, classification)
+            state = dict(campaign=result["campaign"], scene=result["scene"])
+            pacing_stages.append(state["scene"]["tier"])
         system, lore = direction(
             d,
             i,
@@ -369,12 +376,10 @@ async def grade(ws, cfg, key, scenario, job):
             deck.get("tier_actions", deck),
             rules=rules,
             post_threshold_note=playtest_post_threshold_prompt(ws.mock),
+            scene=state["scene"] if relationship else None,
         )
         if relationship:
-            classification = await classify(ws, cfg, relationship, history, i)
-            result = bond.step_turn(state, relationship, classification)
             system += "\n" + bond.compile_behavior_prompt(result, relationship)
-            state = dict(campaign=result["campaign"], scene=result["scene"])
             for action in result["available_special_actions"]:
                 unlocked[action["id"]] = action["label"]
                 if action["once_per_chat"] and bond.safe_text(action["prompt_beat"]):
@@ -426,6 +431,12 @@ async def grade(ws, cfg, key, scenario, job):
     for field in contract["properties"]["scores"]["properties"].values():
         field.update(minimum=0, maximum=10)
     prompt = grader_judge_prompt(ws.mock)
+    if pacing_stages:
+        prompt += (
+            "\nFor this relationship run, evaluate pacing and initiative against the simulated "
+            "stages below instead of fixed turn numbers. Expect leadership from stage four. "
+            f"Stages by turn: {pacing_stages}"
+        )
     judge = await ask(
         (cfg, cfg.routing.grader_provider_id),
         ws.mock,

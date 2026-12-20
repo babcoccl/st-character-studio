@@ -158,6 +158,16 @@ def test_campaign_survives_restart_and_resets_for_replacement(tmp_path):
     assert grade("continue", 1)["campaign"] == fresh["campaign"]
 
 
+def test_direction_uses_simulated_milestones():
+    data = cards.blank("Ada")["data"]
+    milestones = data["extensions"]["escalation_profile"]["milestones"]
+    milestones[5]["unlock_behavior"] = "Reveal the route."
+    late, _ = llm.direction(data, 7, [], {}, scene={"tier": 2, "heat": 40}, post_threshold_note="Lead now")
+    assert "Lead now" not in late and "Build rapport" in late
+    early, _ = llm.direction(data, 1, [], {}, scene={"tier": 6, "heat": 160}, post_threshold_note="Lead now")
+    assert "Reveal the route" in early and "Lead now" in early
+
+
 def test_live_classifier_routes_only_the_classification_contract(tmp_path, monkeypatch):
     ws = Workspace(tmp_path, False)
     profile = draft.starter_relationship()
