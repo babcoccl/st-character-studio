@@ -173,6 +173,9 @@ def test_placeholder_and_collision_protection(studio):
     ok(c.put(url, json={**story, "title": "Elena"}))
     assert c.post(url + "/compile").status_code == 409
     assert avatar.read_bytes() == original
+    avatar.unlink()
+    assert c.post(url + "/compile").status_code == 409
+    assert not avatar.exists()
     ok(c.put(url, json={**ok(c.get(url)), "title": "Sea"}))
     result = campaigns.compile_campaign(ws, ws.cfg, slug)
     assert "placeholder" in result["warnings"][0]
