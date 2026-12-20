@@ -105,7 +105,7 @@ export function Inspector({
     await start("grader/run", {
       ...scenario,
       characters: [name],
-      replay_of: scenario.replay_of ?? report?.id,
+      replay_of: report?.replay_source,
     });
     await ctx.refreshRoster();
     suggestGrade(false);
@@ -279,7 +279,9 @@ export function Inspector({
                 ) : (
                   <div className="stack">
                     <small>
-                      {item.error || "This character has no evaluation yet."}
+                      {item.initial_overall != null
+                        ? `Original batch grade · ${item.initial_overall}/100. Report removed.`
+                        : item.error || "This character has no evaluation yet."}
                     </small>
                     <button disabled={busy} onClick={regrade}>
                       <RefreshCw /> Grade character

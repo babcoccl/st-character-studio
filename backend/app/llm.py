@@ -10,9 +10,9 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, Field
 
-from . import bond_engine as bond, cards
+from . import bond_engine as bond, cards, grader_history
 from .cards import TIERS, child, safe
-from .config import atomic, local_prompts
+from .config import LOCK, local_prompts
 from .services import llm_provider
 
 WEIGHTS = dict(voice=0.25, pacing=0.25, initiative=0.20, craft=0.15, taste=0.15)
@@ -292,15 +292,8 @@ def metrics(turns):
     )
 
 
-def campaign_marker(ws, cfg, key):
-    # Deleting a character starts a new lifetime without erasing old reports.
-    return child(ws.data / "campaigns" / cards.roster_id(cfg), safe(key) + ".json")
-
-
-def start_relationship(ws, cfg, key, scenario, profile):
+def start_relationship(ws, cfg, key, scenario, profile, lifetime):
     campaign = bond.create_initial_campaign_state(profile)
-    marker = campaign_marker(ws, cfg, key)
-    lifetime = json.loads(marker.read_bytes())["id"] if marker.exists() else ""
     roster_id = cards.roster_id(cfg)
     replay = None
     if scenario.replay_of:
@@ -313,21 +306,9 @@ def start_relationship(ws, cfg, key, scenario, profile):
         ):
             raise ValueError("Choose a report for the current character")
     if scenario.relationship == "continue":
-        latest = ""
-        for path in (ws.data / "grader_runs").glob("*.json"):
-            report = json.loads(path.read_bytes())
-            outcome = report.get("relationship")
-            if (
-                outcome
-                and report["character"] == key
-                and report.get("roster_id") == roster_id
-                and outcome["lifetime"] == lifetime
-                and not report["scenario"].get("replay_of")
-                and (not replay or report["created"] < replay["started"])
-                and report["started"] > latest
-            ):
-                latest = report["started"]
-                campaign = outcome["campaign"]
+        campaign = (
+            grader_history.starting_campaign(ws, cfg, key, lifetime, replay) or campaign
+        )
         for pref in profile["preferences"]:
             if (
                 not pref["hidden"]
@@ -342,7 +323,7 @@ def start_relationship(ws, cfg, key, scenario, profile):
         if any(need["id"] == original_need for need in profile.get("need_pool", [])):
             scene["tonights_need"] = original_need
     scene["public"] = scenario.public_scene
-    return dict(campaign=campaign, scene=scene), lifetime
+    return dict(campaign=campaign, scene=scene)
 
 
 async def classify(ws, cfg, profile, history, index):
@@ -396,7 +377,10 @@ async def classify(ws, cfg, profile, history, index):
 
 async def grade(ws, cfg, key, scenario, job):
     started = datetime.now(timezone.utc).isoformat()
-    d = cards.read(cfg, key)["data"]
+    with LOCK:
+        card = cards.canonical(cards.read(cfg, key))
+        lifetime = grader_history.character_lifetime(ws, cfg, key)
+    d = card["data"]
     rules = preferences(
         cfg.preferences_path, key, d.get("tags", []) + [d.get("genre", "")]
     )
@@ -416,7 +400,9 @@ async def grade(ws, cfg, key, scenario, job):
         relationship = dict(
             ext["relationship_profile"], escalation_profile=ext["escalation_profile"]
         )
-        state, lifetime = start_relationship(ws, cfg, key, scenario, relationship)
+        with LOCK:
+            state = start_relationship(ws, cfg, key, scenario, relationship, lifetime)
+        initial_campaign = state["campaign"]
         known = set(state["campaign"]["discovered_preferences"])
         hidden = {p["id"] for p in relationship["preferences"] if p["hidden"]}
         unlocked = {}
@@ -555,6 +541,7 @@ async def grade(ws, cfg, key, scenario, job):
         id=run_id,
         character=key,
         roster_id=cards.roster_id(cfg),
+        lifetime=lifetime,
         started=started,
         created=now.isoformat(),
         overall=overall,
@@ -565,6 +552,7 @@ async def grade(ws, cfg, key, scenario, job):
         rules=rules,
     )
     if relationship:
+        report["initial_campaign"] = initial_campaign
         discovered = (
             hidden.intersection(state["campaign"]["discovered_preferences"]) - known
         )
@@ -580,7 +568,7 @@ async def grade(ws, cfg, key, scenario, job):
             unlocked=list(unlocked.values()),
             memories=formed,
         )
-    atomic(child(ws.data / "grader_runs", run_id + ".json"), report)
+    grader_history.record(ws, cfg, report, card)
     return run_id
 
 
@@ -615,10 +603,7 @@ def tweak_system_prompt(mock: bool = False) -> str:
 
 
 async def tweak_from_report(ws, cfg, run_id: str, request: TweakRequest) -> dict:
-    report_path = child(ws.data / "grader_runs", safe(run_id) + ".json")
-    if not report_path.is_file():
-        raise ValueError("Grader report not found")
-    report = json.loads(report_path.read_bytes())
+    report = grader_history.detail(ws, run_id)
     key = report["character"]
     card = cards.read(cfg, key)
     d = card["data"]
@@ -793,15 +778,4 @@ async def tweak_from_report(ws, cfg, run_id: str, request: TweakRequest) -> dict
 
 
 def runs(ws):
-    summaries = []
-    roster_id = cards.roster_id(ws.cfg)
-    for path in (ws.data / "grader_runs").glob("*.json"):
-        item = json.loads(path.read_bytes())
-        if item.get("roster_id", roster_id) != roster_id:
-            continue
-        summary = {
-            k: item[k] for k in ("id", "character", "created", "scores", "overall")
-        }
-        summary["started"] = item.get("started", item["created"])
-        summaries.append(summary)
-    return sorted(summaries, key=lambda r: r["created"], reverse=True)
+    return grader_history.summaries(ws)

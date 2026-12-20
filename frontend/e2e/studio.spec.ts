@@ -72,6 +72,21 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await button("Batch grade").click();
   await expect(page.locator("tbody tr")).toHaveCount(3);
   await expect(page.getByText("Elena · Transcript")).toBeVisible();
+  const preview = page.getByRole("dialog", { name: "Diff & Restore" });
+  const reason = "This run belongs to a deleted character with the same name";
+  await page.route(
+    "**/grader/runs/*/card-diff",
+    (route) => route.fulfill({ status: 409, json: { detail: reason } }),
+    { times: 1 },
+  );
+  await button("Diff & Restore").click();
+  await expect(preview.getByRole("alert")).toHaveText(reason);
+  await expect(preview).not.toContainText("Loading");
+  await expect(button("Restore card to this run")).toBeDisabled();
+  await button("Cancel").click();
+  await button("Diff & Restore").click();
+  await expect(preview).toContainText("Card fields are identical.");
+  await button("Cancel").click();
   await button("Settings").click();
   await button("Edit Devin CLI (Astra 6.3)").click();
   const dialog = page.getByRole("dialog");

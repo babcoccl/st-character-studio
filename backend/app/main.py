@@ -1,5 +1,4 @@
 import asyncio
-import json
 import random
 from typing import Literal
 from urllib.parse import quote
@@ -21,6 +20,7 @@ from . import (
     comfy,
     datasets,
     draft,
+    grader_history,
     llm,
     concepts,
     tweaks,
@@ -183,6 +183,7 @@ def create_app(workspace=None):
                     lora=version,
                     score=scores.get(key),
                     lint=len(cards.lint(cfg, card, known)),
+                    can_undo_restore=grader_history.can_undo(ws, key),
                     **tweaks.status(ws, key),
                 )
             )
@@ -288,6 +289,10 @@ def create_app(workspace=None):
     def revert_tweak(key: str):
         return tweaks.apply(ws, key)
 
+    @app.post("/api/characters/{key}/undo-restore")
+    def undo_restore(key: str):
+        return grader_history.undo(ws, key)
+
     @app.delete("/api/characters/{key}")
     def delete_character(key: str, batch_id: str | None = None):
         with LOCK:
@@ -297,8 +302,7 @@ def create_app(workspace=None):
             saved = cards.read(cfg, key)
             avatar_path = cards.avatar(cfg, saved)
             json_path = cards.child(cfg.cards_dir, key + ".json")
-            atomic(llm.campaign_marker(ws, cfg, key), dict(id=uuid4().hex))
-            json_path.unlink(missing_ok=True)
+            grader_history.reset_character(ws, key, card_path=json_path)
             avatar_path.unlink(missing_ok=True)
             tweaks.snapshot(ws, key).unlink(missing_ok=True)
             preview_path(key).unlink(missing_ok=True)
@@ -533,9 +537,23 @@ def create_app(workspace=None):
 
     @app.get("/api/grader/runs/{uid}")
     def report(uid: str):
-        return json.loads(
-            cards.child(ws.data / "grader_runs", cards.safe(uid) + ".json").read_bytes()
-        )
+        return grader_history.detail(ws, uid)
+
+    @app.delete("/api/grader/runs/{uid}")
+    def delete_report(uid: str):
+        return grader_history.delete(ws, uid)
+
+    @app.post("/api/grader/runs/cleanup")
+    def cleanup(request: grader_history.Cleanup):
+        return grader_history.cleanup(ws, request)
+
+    @app.get("/api/grader/runs/{uid}/card-diff")
+    def card_diff(uid: str, against: str | None = None):
+        return grader_history.diff(ws, uid, against)
+
+    @app.post("/api/grader/runs/{uid}/restore")
+    def restore(uid: str, revision: str | None = None):
+        return grader_history.restore(ws, uid, revision)
 
     @app.post("/api/grader/runs/{uid}/tweak")
     async def tweak(uid: str, request: llm.TweakRequest):

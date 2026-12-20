@@ -65,7 +65,10 @@ export function Delta({
   current: number;
   original: number;
 }) {
-  const change = scoreDelta(current, original);
+  return <Trend change={scoreDelta(current, original)} />;
+}
+
+export function Trend({ change }: { change: number }) {
   return (
     <span
       className={"delta " + (change > 0 ? "gain" : change < 0 ? "loss" : "")}
@@ -146,16 +149,28 @@ export function Transcript({ report }: { report: Row }) {
     <div className="stack">
       {report.greeting}
       {report.turns.map((t: Row, i: number) => (
-        <div key={i} className="subpanel">
-          <b className="gold">
-            {i + 1} · {t.user}
-          </b>
-          <p>{t.reply}</p>
-          <small>
-            {t.words} words · {t.latency_ms} ms · {t.lore.join(", ")}
-          </small>
-        </div>
+        <TranscriptTurn key={i} turn={t} index={i} />
       ))}
+    </div>
+  );
+}
+
+export function TranscriptTurn({
+  turn: t,
+  index: i,
+}: {
+  turn: Row;
+  index: number;
+}) {
+  return (
+    <div className="subpanel">
+      <b className="gold">
+        {i + 1} · {t.user}
+      </b>
+      <p>{t.reply}</p>
+      <small>
+        {t.words} words · {t.latency_ms} ms · {t.lore.join(", ")}
+      </small>
     </div>
   );
 }

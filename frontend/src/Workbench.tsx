@@ -291,6 +291,7 @@ export function Workbench({
                         </b>
                         {item.initial_overall != null &&
                           item.latest_overall != null &&
+                          item.latest_run_id &&
                           item.latest_run_id !== item.initial_run_id && (
                             <Delta
                               current={item.latest_overall}
