@@ -175,6 +175,13 @@ def test_avatar_filename_change_invalidates_selection(studio, monkeypatch):
     client.post(CAST + "/faces/face_01/select").raise_for_status()
     run(client, "characters/Elena/casting/outfits", count=1)
     card = client.get(BASE).json()
+    original = cards.avatar(ws.cfg, card)
+    cards.visual(card)["avatar_file"] = original.name.swapcase()
+    if cards.avatar(ws.cfg, card).is_file():
+        client.put(BASE, json=card).raise_for_status()
+        gallery = client.get(CAST).json()
+        assert gallery["selected_face_id"] == "face_01"
+        assert not gallery["outfits"][0]["stale"]
     cards.visual(card)["avatar_file"] = "Alternate.png"
     assert client.put(BASE + "?sync_png=true", json=card).status_code == 404
     assert client.get(CAST).json()["selected_face_id"] == "face_01"

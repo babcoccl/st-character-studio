@@ -220,10 +220,10 @@ def create_app(workspace=None):
         updated = card.model_dump(exclude_unset=True)
         with LOCK:
             cfg = ws.cfg
-            previous = cards.read(cfg, key)
-            if (
-                cards.visual(previous)["avatar_file"]
-                != cards.visual(updated)["avatar_file"]
+            previous = cards.avatar(cfg, cards.read(cfg, key))
+            target = cards.avatar(cfg, updated)
+            if previous.name != target.name and not (
+                previous.is_file() and target.is_file() and previous.samefile(target)
             ):
                 with casting.avatar_change(ws, cfg, key):
                     return save(cfg, key, updated)
