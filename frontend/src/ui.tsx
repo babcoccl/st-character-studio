@@ -11,6 +11,7 @@ export type Person = {
   lint: number;
   tweak_rounds: number;
   can_revert: boolean;
+  can_undo_restore?: boolean;
 };
 export type BatchSelection = { id: string; character: string };
 export type Context = {

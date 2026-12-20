@@ -200,7 +200,8 @@ def _restore_pair(ws, uid):
 def diff(ws, uid, against=None):
     with LOCK:
         if against:
-            before, after = _snapshot(ws, against), _snapshot(ws, uid)
+            # The comparison panel reads left to right, primary (A) then baseline (B).
+            before, after = _snapshot(ws, uid), _snapshot(ws, against)
         else:
             before, after = _restore_pair(ws, uid)
         changes = _changes(before, after)

@@ -90,9 +90,12 @@ def test_diff_restore_exact_json_preserve_current_portrait_and_undo(studio):
     assert fields["data.description"]["after"] == original["data"]["description"]
     assert "data.extensions.escalation_profile.takeover_style" in fields
     assert "data.extensions.visual_profile" not in fields
-    assert not client.get(url + "/card-diff", params={"against": other}).json()[
-        "identical"
-    ]
+    comparison = client.get(url + "/card-diff", params={"against": other}).json()
+    description = next(
+        c for c in comparison["changes"] if c["path"] == "data.description"
+    )
+    assert description["before"] == original["data"]["description"]
+    assert description["after"] == data["description"]
     assert client.post(url + "/restore?revision=stale").status_code == 409
     assert client.post(
         url + "/restore", params={"revision": diff["revision"]}

@@ -1,0 +1,320 @@
+.page.grader {
+  padding: 22px 28px 36px;
+  gap: 18px;
+}
+.grader .split {
+  gap: 18px;
+  grid-template-columns: 296px minmax(0, 1fr);
+}
+.grader .providers {
+  gap: 20px;
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.grader .rubric {
+  font-size: 13px;
+  position: relative;
+}
+.grader .rubric > .stack {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 5;
+  width: min(620px, 85vw);
+  max-height: 74dvh;
+  overflow: auto;
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid #494b54;
+  box-shadow: 0 16px 36px #0009;
+  border-radius: var(--radius);
+}
+.grader .scenario,
+.grader .leaderboard,
+.grader .run-history {
+  padding: 17px;
+  gap: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.grader .scenario {
+  position: sticky;
+  top: 14px;
+  max-height: calc(100dvh - 160px);
+}
+.scenario-body {
+  overflow-y: auto;
+  gap: 10px;
+}
+.scenario-body .row,
+.timeline-row .row,
+.leaderboard .row {
+  gap: 6px;
+}
+.scenario-body .row {
+  align-items: end;
+}
+.scenario-body button {
+  flex: none;
+}
+.scenario-body .row > label:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.scenario-body label:has(input[type="number"]) {
+  width: 72px;
+}
+.scenario-body label:has(input[type="checkbox"]) {
+  align-self: center;
+}
+.scenario-body summary,
+.evaluation summary {
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  color: var(--gold);
+}
+.scenario-body details[open] summary,
+.evaluation details[open] summary {
+  margin-bottom: 9px;
+}
+.scenario-body summary .badge {
+  float: right;
+}
+.grader .scenario-body select,
+.grader .scenario-body textarea,
+.grader .scenario-body input[type="number"],
+.grader .leaderboard select,
+.run-history select {
+  padding: 6px 8px;
+}
+.grader .search {
+  min-width: 0;
+  height: 35px;
+}
+.grader .search input:not([type]) {
+  width: 0;
+}
+.grader .scenario-body button,
+.timeline-row button,
+.leaderboard button:not(th button, .run-name) {
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.checklist {
+  margin-top: 8px;
+  max-height: clamp(90px, 17dvh, 220px);
+  overflow-y: auto;
+  border-block: 1px solid var(--line);
+  padding-block: 4px;
+}
+.checklist label {
+  padding: 4px 6px;
+  border-radius: 5px;
+}
+.evaluation .grid .bar {
+  display: grid;
+  grid-template-columns: 104px minmax(32px, 1fr) 34px 68px;
+  min-height: 24px;
+}
+.evaluation .grid h3 {
+  min-height: 26px;
+}
+.checklist label:hover {
+  background: #26272e;
+}
+.checklist label:has(:checked) {
+  color: var(--gold);
+  background: #332b21;
+}
+.checklist input {
+  flex: none;
+}
+.leaderboard .view-switch {
+  gap: 2px;
+  padding: 3px;
+  background: #111216;
+  border-radius: 9px;
+  margin-right: auto;
+}
+.leaderboard .view-switch button[aria-pressed] {
+  border: 0;
+  padding: 7px 12px;
+  color: var(--muted);
+  background: transparent;
+}
+.leaderboard .view-switch button[aria-pressed="true"] {
+  background: #393022;
+  color: var(--gold);
+}
+.leaderboard .board-filters {
+  gap: 12px;
+}
+.board-filters .search {
+  flex: 1;
+  min-width: 150px;
+}
+.board-filters > select {
+  width: 145px;
+}
+.board-filters label {
+  font-size: 12px;
+  gap: 6px;
+}
+.board-filters .sort-runs {
+  width: 194px;
+}
+.leaderboard .table {
+  max-height: 42dvh;
+}
+.leaderboard th {
+  position: sticky;
+  top: 0;
+  background: #202127;
+  z-index: 1;
+}
+.leaderboard th,
+.leaderboard td {
+  padding: 9px 7px;
+  white-space: nowrap;
+}
+.leaderboard th svg {
+  width: 13px;
+  height: 13px;
+}
+.leaderboard th button {
+  gap: 3px;
+}
+.leaderboard th[aria-sort] button {
+  color: var(--gold);
+}
+.leaderboard .run-name {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-weight: 600;
+  gap: 9px;
+}
+.run-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: clamp(100px, 10vw, 160px);
+}
+.run-name img,
+.run-name svg {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #303139;
+}
+.run-name svg {
+  color: var(--muted);
+  padding: 6px;
+}
+.leaderboard td .badge {
+  margin: 0;
+}
+.run-history,
+.timeline-row {
+  scroll-margin-block: 12px;
+}
+.timeline {
+  max-height: 36dvh;
+  overflow: auto;
+}
+.timeline-row {
+  padding: 10px;
+  border-block-start: 1px solid var(--line);
+  border-inline-start: 3px solid transparent;
+}
+.timeline-row.primary-run {
+  background: #332b21;
+  border-inline-start-color: var(--gold);
+}
+.timeline-row.baseline-run {
+  background: #25272e;
+  border-inline-start-color: #818798;
+}
+.timeline-row .run-meta {
+  min-width: 0;
+}
+.run-meta small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 3px;
+}
+.timeline-row .icon:hover {
+  color: #ff9894;
+}
+.run-history select {
+  width: min(370px, 100%);
+}
+.grader .grid {
+  align-items: start;
+}
+.grader .diff,
+.transcript-pair .grid {
+  align-items: stretch;
+}
+.transcript-pair .changed-turn > * {
+  border-left: 2px solid var(--gold);
+  padding-left: 12px;
+}
+.transcript-pair p {
+  white-space: pre-wrap;
+}
+.grader-dialog {
+  width: min(510px, 92vw);
+  max-height: 90dvh;
+  color: inherit;
+  border-color: #44454f;
+}
+.grader-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.grader-dialog::backdrop {
+  background: #07080bc9;
+}
+.grader-dialog.review-card {
+  width: min(940px, 92vw);
+}
+.grader-dialog .change-list {
+  overflow-y: auto;
+  min-height: 40px;
+}
+.grader-dialog fieldset {
+  padding: 0;
+  border: none;
+  margin: 0;
+}
+.grader-dialog .dialog-actions {
+  justify-content: end;
+}
+.grader-dialog .delete-runs {
+  background: #773338;
+  border-color: #a1464c;
+  color: white;
+}
+@media (max-width: 1100px) {
+  .grader .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .grader .scenario {
+    position: static;
+    max-height: none;
+  }
+  .scenario-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scenario-body details {
+    grid-row: span 4;
+  }
+  .timeline-row {
+    flex-wrap: wrap;
+  }
+}
