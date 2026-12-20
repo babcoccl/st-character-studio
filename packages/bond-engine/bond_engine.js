@@ -326,12 +326,12 @@ export function deriveRelationshipSummary(state, profile) {
   if (engagement >= 10) mood_badges.push("Engaged");
   const posture =
     trust < 0 || comfort < 0
-      ? "She keeps her guard up"
+      ? "They keep their guard up"
       : comfort >= 25 && trust >= 20
-        ? "She feels safe speaking freely"
+        ? "They feel safe speaking freely"
         : comfort + trust >= 10
-          ? "She is beginning to open up"
-          : "She is still sizing you up";
+          ? "They are beginning to open up"
+          : "They are still sizing you up";
   const style =
     playfulness >= 15
       ? "trading playful asides"
@@ -349,12 +349,12 @@ export function deriveRelationshipSummary(state, profile) {
           ? "with a barely hidden smile"
           : engagement >= 10
             ? "with keen interest"
-            : "at her own pace";
+            : "at their own pace";
   const memory = memories(campaign)[0];
   let narrative = posture + ", " + style + " " + feeling + ".";
   if (memory)
     narrative +=
-      " What stays with her — " + memory.replace(/[.!?]+$/, "") + ".";
+      " What stays with them — " + memory.replace(/[.!?]+$/, "") + ".";
   const preference_chips = (profile.preferences ?? []).map((p) =>
     !p.hidden || campaign.discovered_preferences.includes(p.id)
       ? p.label + " ✓"
@@ -378,7 +378,7 @@ export function compileBehaviorPrompt(state, profile) {
   const { narrative } = deriveRelationshipSummary(state, profile);
   const parts = [
     "Stay in character.",
-    narrative.split(" What stays with her")[0],
+    narrative.split(" What stays with them")[0],
   ];
   for (const memory of memories(state.campaign).slice(0, 3))
     parts.push("Recall: " + memory);

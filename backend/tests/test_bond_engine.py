@@ -73,6 +73,7 @@ def test_replay_and_prompt_safety():
         profile["special_actions"][0]["prompt_beat"] = f"Reveal {word} now"
         assert "Reveal" not in engine.compile_behavior_prompt(run[1]["state"], profile)
     for item in run:
+        assert not re.search(r"\b(she|her)\b", item["summary"]["narrative"], re.I)
         assert not re.search(r"\d|points|trust|inferno", item["prompt"], re.I)
 
 

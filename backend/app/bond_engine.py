@@ -330,13 +330,13 @@ def derive_relationship_summary(state, profile):
         badges.append("Amused")
     if mood["engagement"] >= 10:
         badges.append("Engaged")
-    posture = "She is still sizing you up"
+    posture = "They are still sizing you up"
     if trust < 0 or comfort < 0:
-        posture = "She keeps her guard up"
+        posture = "They keep their guard up"
     elif comfort >= 25 and trust >= 20:
-        posture = "She feels safe speaking freely"
+        posture = "They feel safe speaking freely"
     elif comfort + trust >= 10:
-        posture = "She is beginning to open up"
+        posture = "They are beginning to open up"
     style = "letting the conversation unfold"
     if playful >= 15:
         style = "trading playful asides"
@@ -344,7 +344,7 @@ def derive_relationship_summary(state, profile):
         style = "taking the lead"
     elif dynamics["tempo"] >= 10:
         style = "picking up the pace"
-    feeling = "at her own pace"
+    feeling = "at their own pace"
     if irritation >= 5:
         feeling = "despite a prickly edge"
     elif resentment >= 8:
@@ -356,7 +356,7 @@ def derive_relationship_summary(state, profile):
     narrative = f"{posture}, {style} {feeling}."
     recall = memories(campaign)
     if recall:
-        narrative += " What stays with her — " + recall[0].rstrip(".!?") + "."
+        narrative += " What stays with them — " + recall[0].rstrip(".!?") + "."
     chips = [
         p["label"] + " ✓"
         if not p.get("hidden") or p["id"] in campaign["discovered_preferences"]
@@ -387,7 +387,7 @@ def derive_relationship_summary(state, profile):
 
 def compile_behavior_prompt(state, profile):
     narrative = derive_relationship_summary(state, profile)["narrative"]
-    parts = ["Stay in character.", narrative.split(" What stays with her")[0]]
+    parts = ["Stay in character.", narrative.split(" What stays with them")[0]]
     for memory in memories(state["campaign"])[:3]:
         parts.append("Recall: " + memory)
     for action in available(state, profile):
