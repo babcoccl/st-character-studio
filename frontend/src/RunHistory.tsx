@@ -40,7 +40,7 @@ export function UndoRestore({
     setBusy(true);
     try {
       await api("characters/" + enc(name) + "/undo-restore", "POST");
-      notify(name + " restored to the pre-restore card. PNG synced.");
+      notify(name + " restored to the pre-restore card.");
       await refresh();
     } finally {
       setBusy(false);
@@ -226,6 +226,7 @@ export function RunHistory({
       </section>
       {restore && (
         <RestoreDialog
+          key={restore.id}
           run={restore}
           close={() => setRestore(undefined)}
           refresh={ctx.refreshRoster}

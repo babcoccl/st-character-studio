@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { History, Trash2, X } from "lucide-react";
-import { api, enc, notify, Row, useLoad } from "./ui";
+import { api, enc, notify, Row } from "./ui";
 import { display } from "./Refine";
 import type { HistoryRun } from "./graderHistory";
 
@@ -244,15 +244,28 @@ export function RestoreDialog({
   refresh,
 }: DialogActions & { run: HistoryRun }) {
   const path = "grader/runs/" + enc(run.id);
-  const diff = useLoad<Row>(path + "/card-diff");
-  const [busy, setBusy] = useState(false),
+  const [diff, setDiff] = useState<Row>(),
+    [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api(path + "/card-diff")
+      .then((data) => {
+        if (active) setDiff(data);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [path]);
   async function restore() {
     if (!diff) return;
     setBusy(true);
     try {
       await api(path + "/restore?revision=" + enc(diff.revision), "POST");
-      notify(`${run.character} restored to Run #${run.number}. PNG synced.`);
+      notify(`${run.character} restored to Run #${run.number}.`);
       close();
       await refresh();
     } catch (err) {
@@ -269,9 +282,9 @@ export function RestoreDialog({
           <span className="gold">{run.overall}/100</span>
         </h3>
         <small>
-          {new Date(run.created).toLocaleString()} ·{" "}
-          {diff?.changes.length ?? "…"} changed{" "}
-          {diff?.changes.length === 1 ? "field" : "fields"}
+          {new Date(run.created).toLocaleString()}
+          {diff &&
+            ` · ${diff.changes.length} changed ${diff.changes.length === 1 ? "field" : "fields"}`}
         </small>
       </div>
       <div className="change-list">
@@ -281,14 +294,18 @@ export function RestoreDialog({
             left="Current card"
             right={"Run #" + run.number + " snapshot"}
           />
-        ) : (
+        ) : error ? null : (
           "Loading…"
         )}
       </div>
-      <small>
-        {error ||
-          "Restore keeps the current portrait and saves the current card for one-step undo."}
-      </small>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : (
+        <small>
+          Restore keeps the current portrait and saves the current card for
+          one-step undo.
+        </small>
+      )}
       <div className="row dialog-actions">
         <button disabled={busy} onClick={close}>
           Cancel
