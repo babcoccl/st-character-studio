@@ -119,7 +119,7 @@ export function Inspector({
           <h2>{name}</h2>
           <div className="row wrap">
             <button onClick={() => ctx.openFromBatch(0, name)}>
-              <ArrowUpRight /> Open full 7-tab Editor
+              <ArrowUpRight /> Open full Editor
             </button>
             <button onClick={() => ctx.openFromBatch(1, name)}>
               <Images /> Open in Datasets (LoRA)

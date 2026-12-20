@@ -516,7 +516,10 @@ export function Batch({ ctx }: { ctx: Context }) {
                     }
                   >
                     <option value="llm">LLM generated</option>
-                    <option value="catalog">Wardrobe catalog (100 sets)</option>
+                    <option value="catalog">
+                      Wardrobe catalog
+                      {catalog && ` (${catalog.collections.length} sets)`}
+                    </option>
                   </select>
                 </label>
                 {catalogMode && !ctx.health.paths.wardrobe_catalog_path && (
