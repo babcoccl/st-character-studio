@@ -30,8 +30,7 @@
   border-radius: var(--radius);
 }
 .grader .scenario,
-.grader .leaderboard,
-.grader .run-history {
+.grader .leaderboard {
   padding: 17px;
   gap: 13px;
   font-variant-numeric: tabular-nums;
@@ -46,7 +45,6 @@
   gap: 10px;
 }
 .scenario-body .row,
-.timeline-row .row,
 .leaderboard .row {
   gap: 6px;
 }
@@ -84,7 +82,7 @@
 .grader .scenario-body textarea,
 .grader .scenario-body input[type="number"],
 .grader .leaderboard select,
-.run-history select {
+.evaluation select {
   padding: 6px 8px;
 }
 .grader .search {
@@ -95,8 +93,7 @@
   width: 0;
 }
 .grader .scenario-body button,
-.timeline-row button,
-.leaderboard button:not(th button, .run-name) {
+.leaderboard > div:not(.table) button {
   padding: 8px 10px;
   font-size: 12px;
 }
@@ -174,7 +171,7 @@
 }
 .leaderboard th,
 .leaderboard td {
-  padding: 9px 7px;
+  padding: 8px 5px;
   white-space: nowrap;
 }
 .leaderboard th svg {
@@ -214,41 +211,76 @@
 .leaderboard td .badge {
   margin: 0;
 }
-.run-history,
-.timeline-row {
-  scroll-margin-block: 12px;
+.leaderboard .grouped {
+  font-size: 12px;
 }
-.timeline {
-  max-height: 36dvh;
-  overflow: auto;
+.grouped td:first-child {
+  text-align: center;
+  width: 36px;
 }
-.timeline-row {
-  padding: 10px;
-  border-block-start: 1px solid var(--line);
-  border-inline-start: 3px solid transparent;
+.grouped .expand-run {
+  padding: 4px;
 }
-.timeline-row.primary-run {
-  background: #332b21;
-  border-inline-start-color: var(--gold);
+.grouped .expand-run[aria-expanded="true"],
+.grouped .run-count[aria-expanded="true"] {
+  color: var(--gold);
 }
-.timeline-row.baseline-run {
-  background: #25272e;
-  border-inline-start-color: #818798;
+.grouped .run-count {
+  padding: 4px 8px;
+  font-size: 12px;
 }
-.timeline-row .run-meta {
-  min-width: 0;
+.grouped .history-row {
+  background: #141519;
+  cursor: default;
+  box-shadow: inset 3px 0 #434550;
 }
-.run-meta small {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-top: 3px;
+.history-row td {
+  padding-block: 5px;
 }
-.timeline-row .icon:hover {
+.history-row .run-meta {
+  padding-left: 14px;
+}
+.run-meta .row {
+  flex-wrap: wrap;
+}
+.history-row .run-meta small {
+  margin-top: 2px;
+}
+.history-row .badge {
+  padding: 1px 5px;
+  color: var(--muted);
+}
+.grouped .primary-run {
+  background: #2d271f;
+  box-shadow: inset 3px 0 var(--gold);
+}
+.grouped .baseline-run {
+  background: #20232c;
+  box-shadow: inset 3px 0 #96a8d0;
+}
+.leaderboard .run-actions {
+  display: grid;
+  grid-template-columns: 72px 82px auto auto;
+  gap: 4px;
+  justify-content: end;
+}
+.history-row button {
+  padding: 5px 6px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+.primary-run button[aria-pressed="true"] {
+  color: var(--gold);
+  border-color: #987446;
+}
+.baseline-run button[aria-pressed="true"] {
+  color: #b9cefa;
+  border-color: #626e87;
+}
+.history-row .icon:hover {
   color: #ff9894;
 }
-.run-history select {
+.evaluation select[aria-label="Comparison run"] {
   width: min(370px, 100%);
 }
 .grader .grid {
@@ -313,8 +345,5 @@
   }
   .scenario-body details {
     grid-row: span 4;
-  }
-  .timeline-row {
-    flex-wrap: wrap;
   }
 }

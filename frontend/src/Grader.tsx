@@ -2,25 +2,43 @@ import { useMemo, useState } from "react";
 import { Play, SlidersHorizontal, ArrowLeft, Info, Search } from "lucide-react";
 import { Context, Row, enc, title, useJob, useLoad } from "./ui";
 import { scripts, keys, RUBRIC } from "./Evaluation";
-import { groupRuns, Run } from "./graderHistory";
+import { defaultComparison, groupRuns, HistoryRun, Run } from "./graderHistory";
 import Leaderboard from "./Leaderboard";
-import { RunHistory, UndoRestore } from "./RunHistory";
+import { RunEvaluation, UndoRestore } from "./RunHistory";
 import "./grader.css";
 
 export default function Grader({ ctx }: { ctx: Context }) {
-  const [primaryId, inspect] = useState(ctx.initialRunId || "");
-  const [regrade, setRegrade] = useState<{ id: string; baseline: string }>();
+  const [primaryId, setPrimary] = useState(ctx.initialRunId || "");
+  const [comparisonId, setComparison] = useState<string>();
   const { busy, start, progress } = useJob();
   const reports = useLoad<Run[]>("grader/runs", ctx.version);
   const histories = useMemo(() => groupRuns(reports ?? []), [reports]);
-  const primary = [...histories.values()]
-    .flat()
-    .find((r) => r.id === primaryId);
+  const runs = [...histories.values()].flat();
+  const primary = runs.find((r) => r.id === primaryId);
+  const secondary =
+    primary &&
+    (runs.find((r) => r.id === comparisonId && r.id !== primary.id) ??
+      defaultComparison(histories.get(primary.character)!, primary));
+  function inspect(id: string) {
+    if (primaryId === id) return;
+    setPrimary(id);
+    setComparison(undefined);
+  }
+  function compare(item: HistoryRun) {
+    if (!primary) {
+      const latestOther = histories
+        .get(item.character)!
+        .find((r) => r.id !== item.id);
+      if (!latestOther) return;
+      setPrimary(latestOther.id);
+    }
+    setComparison(item.id);
+  }
   async function run(scenario: Row, baseline?: string) {
     const ids = await start("grader/run", scenario);
     await ctx.refreshRoster();
-    setRegrade(baseline ? { id: ids[0], baseline } : undefined);
-    inspect(ids[0]);
+    setPrimary(ids[0]);
+    setComparison(baseline);
   }
   return (
     <div className="scroll">
@@ -94,19 +112,19 @@ export default function Grader({ ctx }: { ctx: Context }) {
               ctx={ctx}
               histories={histories}
               primary={primary}
+              secondary={secondary}
               inspect={inspect}
-              refresh={ctx.refreshRoster}
+              compare={compare}
+              busy={busy}
             />
             {primary && (
-              <RunHistory
+              <RunEvaluation
                 key={primary.id}
-                baseline={
-                  regrade?.id === primary.id ? regrade.baseline : undefined
-                }
                 ctx={ctx}
                 primary={primary}
+                secondary={secondary}
                 histories={histories}
-                inspect={inspect}
+                compare={setComparison}
                 busy={busy}
                 run={run}
               />

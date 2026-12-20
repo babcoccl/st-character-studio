@@ -72,6 +72,7 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await button("Batch grade").click();
   await expect(page.locator("tbody tr")).toHaveCount(3);
   await expect(page.getByText("Elena · Transcript")).toBeVisible();
+  await button("Expand Elena history").click();
   const preview = page.getByRole("dialog", { name: "Diff & Restore" });
   const reason = "This run belongs to a deleted character with the same name";
   await page.route(
@@ -87,6 +88,35 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await button("Diff & Restore").click();
   await expect(preview).toContainText("Card fields are identical.");
   await button("Cancel").click();
+  await button("Batch grade").click();
+  const history = page.locator(".leaderboard .history-row");
+  await expect(history.locator(".run-meta b")).toHaveText(["Run #2", "Run #1"]);
+  await history.last().getByRole("button", { name: "Inspect" }).click();
+  await expect(page.locator(".evaluation")).toContainText("A · Elena #1");
+  await button("Expand Amara history").click();
+  await history
+    .filter({ has: page.getByLabel("Select Amara run 1") })
+    .getByRole("button", { name: "Compare" })
+    .click();
+  await expect(page.locator(".evaluation")).toContainText("B · Amara #1");
+  await expect(
+    page.locator(".evaluation .bar b").filter({ hasText: /\d+\.\d{3}/ }),
+  ).toHaveCount(0);
+  await expect(page.locator(".transcript-pair")).toContainText(
+    "Amara · Transcript B · #1",
+  );
+  await page.getByLabel("Select Elena run 1").check();
+  await button("Collapse Elena history").click();
+  await button("All Runs").click();
+  await expect(page.getByLabel("Select Elena run 1")).toBeChecked();
+  await page.getByLabel("Select Julian run 1").check();
+  await button("By Character").click();
+  await button("Clean up runs (2)").click();
+  await button("Delete 2 runs").click();
+  await button("Expand all").click();
+  await expect(history).toHaveCount(4);
+  await expect(page.locator(".evaluation")).toHaveCount(0);
+  await expect(page.getByLabel("Select Amara run 2")).toBeVisible();
   await button("Settings").click();
   await button("Edit Devin CLI (Astra 6.3)").click();
   const dialog = page.getByRole("dialog");

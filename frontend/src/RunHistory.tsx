@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { ChartColumn, History, Trash2, Undo2 } from "lucide-react";
-import { Context, Row, api, enc, notify, title, useLoad } from "./ui";
+import { useState } from "react";
+import { ChartColumn, Undo2 } from "lucide-react";
+import { Context, Row, api, enc, notify, useLoad } from "./ui";
 import { RelationshipSummary } from "./Relationship";
 import {
-  scripts,
-  Trend,
   Delta,
   ScoreBars,
   Feedback,
@@ -12,21 +10,8 @@ import {
   TranscriptTurn,
   EvaluationActions,
 } from "./Evaluation";
-import { HistoryRun, defaultComparison } from "./graderHistory";
-import { CardChanges, RestoreDialog } from "./GraderDialogs";
-import { runDate } from "./Leaderboard";
-
-function scenario(run: HistoryRun) {
-  const preset = Object.keys(scripts).find(
-    (key) => scripts[key] === run.persona,
-  );
-  const persona = preset || run.persona || "Custom";
-  return [
-    run.turns_count + " turns",
-    title(run.relationship_mode),
-    persona,
-  ].join(" · ");
-}
+import { HistoryRun, runDate } from "./graderHistory";
+import { CardChanges } from "./GraderDialogs";
 
 export function UndoRestore({
   name,
@@ -54,36 +39,32 @@ export function UndoRestore({
   );
 }
 
-export function RunHistory({
+export function RunEvaluation({
   ctx,
   primary,
-  baseline,
+  secondary,
   histories,
-  inspect,
+  compare,
   run,
   busy,
 }: {
   ctx: Context;
   primary: HistoryRun;
-  baseline?: string;
+  secondary?: HistoryRun;
   histories: Map<string, HistoryRun[]>;
-  inspect: (id: string) => void;
+  compare: (id?: string) => void;
   run: (scenario: Row, baseline: string) => Promise<void>;
   busy: boolean;
 }) {
-  const [comparison, compare] = useState(baseline),
-    [cross, setCross] = useState(false),
-    [restore, setRestore] = useState<HistoryRun>();
   const history = histories.get(primary.character)!;
   const others = [...histories.values()]
     .flat()
-    .filter((r) => r.character !== primary.character && r.exists);
-  const candidates = cross
-    ? others
-    : history.filter((r) => r.id !== primary.id);
-  const secondary =
-    candidates.find((r) => r.id === comparison) ??
-    (cross ? others[0] : defaultComparison(history, primary));
+    .filter(
+      (r) =>
+        r.character !== primary.character &&
+        (r.exists || r.id === secondary?.id),
+    );
+  const cross = !!secondary && secondary.character !== primary.character;
   const base = "grader/runs/" + enc(primary.id);
   const a = useLoad<Row>(base);
   const b = useLoad<Row>(secondary ? "grader/runs/" + enc(secondary.id) : "");
@@ -92,148 +73,49 @@ export function RunHistory({
       ? base + "/card-diff?against=" + enc(secondary.id)
       : "",
   );
-  const panel = useRef<HTMLElement>(null);
-  const selected = useRef<HTMLDivElement>(null);
   const person = ctx.people.find((p) => p.name === primary.character);
-  useEffect(() => {
-    selected.current?.scrollIntoView({ block: "nearest" });
-    panel.current?.scrollIntoView({ block: "nearest" });
-  }, []);
-  async function remove(item: HistoryRun) {
-    if (
-      !confirm(
-        `Delete ${item.character} Run #${item.number} from ${runDate(item.created)} and its snapshot? This is permanent.`,
-      )
-    )
-      return;
-    await api("grader/runs/" + enc(item.id), "DELETE");
-    if (item.id === primary.id) inspect("");
-    await ctx.refreshRoster();
-    notify("Run deleted");
-  }
   return (
     <>
-      <section className="panel stack run-history" ref={panel}>
-        <div className="between wrap">
-          <h3>
-            <History /> {primary.character} · Run history{" "}
-            <span className="badge">{history.length}</span>
-          </h3>
-          {person?.can_undo_restore && (
-            <UndoRestore name={primary.character} refresh={ctx.refreshRoster} />
-          )}
-        </div>
-        <div className="timeline">
-          {history.map((item) => {
-            const active = primary.id === item.id,
-              baseline = secondary?.id === item.id;
-            const reason = !item.has_snapshot
-              ? "Snapshot not captured for legacy run"
-              : !item.exists
-                ? "Character deleted"
-                : undefined;
-            return (
-              <div
-                key={item.id}
-                ref={active ? selected : null}
-                className={
-                  "between timeline-row" +
-                  (active ? " primary-run" : baseline ? " baseline-run" : "")
-                }
-              >
-                <div className="run-meta">
-                  <div className="row wrap">
-                    <b>Run #{item.number}</b>
-                    <strong className="gold">{item.overall.toFixed(1)}</strong>
-                    {item.trend != null && <Trend change={item.trend} />}
-                    {item.has_snapshot && (
-                      <span className="badge">Snapshot</span>
-                    )}
-                  </div>
-                  <small title={scenario(item)}>
-                    {runDate(item.created)} · {scenario(item)}
-                  </small>
-                </div>
-                <div className="row">
-                  <button
-                    className={active ? "chosen" : ""}
-                    aria-pressed={active}
-                    onClick={() => inspect(item.id)}
-                  >
-                    Inspect{active ? " · A" : ""}
-                  </button>
-                  <button
-                    className={baseline ? "chosen" : ""}
-                    aria-pressed={baseline}
-                    disabled={active}
-                    onClick={() => {
-                      setCross(false);
-                      compare(item.id);
-                    }}
-                  >
-                    Compare{baseline ? " · B" : ""}
-                  </button>
-                  <button
-                    title={reason}
-                    disabled={!!reason || busy}
-                    onClick={() => setRestore(item)}
-                  >
-                    Diff &amp; Restore
-                  </button>
-                  <button
-                    className="icon"
-                    title="Delete"
-                    aria-label={"Delete run " + item.number}
-                    disabled={busy}
-                    onClick={() => remove(item)}
-                  >
-                    <Trash2 />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        {!!others.length && (
-          <div className="row wrap">
-            <label>
-              <input
-                type="checkbox"
-                checked={cross}
-                onChange={(e) => {
-                  setCross(e.target.checked);
-                  compare(undefined);
-                }}
-              />
-              Compare against another character
-            </label>
-            {cross && (
-              <select
-                aria-label="Comparison run"
-                value={secondary?.id}
-                onChange={(e) => compare(e.target.value)}
-              >
-                {others.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.character} · Run #{r.number} · {r.overall} ·{" "}
-                    {runDate(r.created)}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-        )}
-      </section>
-      {restore && (
-        <RestoreDialog
-          key={restore.id}
-          run={restore}
-          close={() => setRestore(undefined)}
-          refresh={ctx.refreshRoster}
-        />
-      )}
       {a && (
         <section className="panel stack evaluation">
+          {(others.length > 0 || person?.can_undo_restore) && (
+            <div className="between wrap">
+              {!!others.length && (
+                <div className="row wrap">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={cross}
+                      onChange={(e) => {
+                        compare(e.target.checked ? others[0].id : undefined);
+                      }}
+                    />
+                    Compare against another character
+                  </label>
+                  {cross && (
+                    <select
+                      aria-label="Comparison run"
+                      value={secondary?.id}
+                      onChange={(e) => compare(e.target.value)}
+                    >
+                      {others.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.character} · Run #{r.number} · {r.overall} ·{" "}
+                          {runDate(r.created)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+              {person?.can_undo_restore && (
+                <UndoRestore
+                  name={primary.character}
+                  refresh={ctx.refreshRoster}
+                />
+              )}
+            </div>
+          )}
           <div className={b ? "grid" : "stack"}>
             <div className="stack">
               <h3>
@@ -302,7 +184,7 @@ export function RunHistory({
         </section>
       )}
       {a &&
-        (b ? (
+        (b && secondary ? (
           <TranscriptComparison
             a={a}
             b={b}

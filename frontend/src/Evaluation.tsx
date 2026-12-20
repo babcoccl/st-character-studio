@@ -101,7 +101,7 @@ export function ScoreBars({
               {title(k)} <small>{RUBRIC[k].weight}</small>
             </span>
             <progress aria-label={title(k)} max={10} value={report.scores[k]} />
-            <b>{report.scores[k]}</b>
+            <b>{Number(report.scores[k].toFixed(2))}</b>
             {baseline?.[k] != null && (
               <Delta current={report.scores[k]} original={baseline[k]} />
             )}

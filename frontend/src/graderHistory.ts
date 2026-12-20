@@ -1,5 +1,15 @@
 import { keys, scoreDelta } from "./Evaluation";
 
+export function runDate(created: string) {
+  return new Date(created).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export type Run = {
   id: string;
   character: string;
