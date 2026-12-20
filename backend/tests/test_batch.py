@@ -168,6 +168,35 @@ def test_craft_metrics_no_false_positives():
     assert b["parrots"] == 1
     assert b["in_range"] == 0
 
+    cliche_turns = [
+        dict(
+            user="Keep talking.",
+            reply="*Her voice drops an octave in a melodic rasp, eyes dark with intoxicating hunger.* "
+            + " ".join(f"w{i}" for i in range(190))
+            + " Are you sure?",
+            words=205,
+        ),
+        dict(
+            user="Sure.",
+            reply="*Another breathless shiver runs electric as her voice drops an octave.* "
+            + " ".join(f"x{i}" for i in range(190))
+            + " Ready now?",
+            words=205,
+        ),
+        dict(
+            user="Yes.",
+            reply="*Her voice drops an octave again with a primal rasp.* "
+            + " ".join(f"y{i}" for i in range(190))
+            + " Do you dare?",
+            words=205,
+        ),
+    ]
+    cm = llm.metrics(cliche_turns)
+    assert cm["cliches"] >= 6
+    assert cm["question_endings"] == 3
+    assert cm["repeated_phrases"] >= 1
+    assert cm["score"] < 7.0
+
 
 def test_tweak_from_report_endpoint(tmp_path):
     ws = Workspace(tmp_path, mock=True)

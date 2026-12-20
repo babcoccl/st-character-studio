@@ -115,6 +115,14 @@ export function ScoreBars({
         diversity {Math.round(report.metrics.opening_diversity * 100)}% ·{" "}
         {report.metrics.parrots} echoes · {report.metrics.leaks} leaks ·{" "}
         {report.metrics.in_range}/{report.turns.length} replies at 160–360 words
+        {report.metrics.cliches !== undefined && (
+          <>
+            {" "}
+            · {report.metrics.cliches} clichés ·{" "}
+            {report.metrics.question_endings}/{report.turns.length} ?-endings ·{" "}
+            {report.metrics.repeated_phrases} repeated phrases
+          </>
+        )}
       </small>
     </div>
   );

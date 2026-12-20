@@ -72,14 +72,32 @@ async def reachable(profile, mock):
         return False
 
 
+PROSE_CLICHE = re.compile(
+    r"\b(?:drops?\s+an\s+octave|melodic\s+rasp|velvet\s+rasp|delicious\s+tension|"
+    r"waves?\s+of\s+(?:heat|pleasure|emotion)|liquid\s+fire|primal\s+symphony|"
+    r"dark\s+promise|eyes?\s+darken(?:s|ed)?|intoxicating|shattering|claiming|"
+    r"melodic|rasps?|rasped|breathless|shiver(?:s|ed|ing)?|electric|primal)\b",
+    re.I,
+)
+_STOP_WORDS = frozenset(
+    "a an the and or but of to in on at by for with from as is are was were be been being "
+    "it its this that these those he him his she her hers they them their i me my you your "
+    "we us our into onto over under through against about just not no so very all".split()
+)
+
+
 async def ask(route, mock, messages, example, contract=None):
     cfg, provider_id = route
 
     async def execute(provider):
         if mock:
             return example
+        is_judge = isinstance(contract, dict) and "scores" in (
+            contract.get("properties") or {}
+        )
+        extra = dict(temperature=0.15) if is_judge else {}
         if isinstance(example, str) and provider.provider_type == "openai_http":
-            return await llm_provider.http_completion(provider, messages)
+            return await llm_provider.http_completion(provider, messages, **extra)
         user = (
             messages[1]["content"]
             if len(messages) == 2
@@ -90,6 +108,7 @@ async def ask(route, mock, messages, example, contract=None):
             messages[0]["content"],
             user,
             contract or schema({"text": example}),
+            **extra,
         )
         return response["text"] if isinstance(example, str) else response
 
@@ -225,24 +244,51 @@ def _is_parrot(user_text: str, reply_text: str) -> bool:
     return phrase in opening
 
 
+def _repeated_phrase_count(turns) -> int:
+    """Count distinct 3-word content phrases repeated across 3 or more separate turns."""
+    turn_counts: dict[tuple[str, str, str], int] = {}
+    for t in turns:
+        words = re.findall(r"[a-z']+", t["reply"].lower())
+        seen_in_turn = set()
+        for idx in range(len(words) - 2):
+            tri = (words[idx], words[idx + 1], words[idx + 2])
+            if sum(1 for w in tri if w not in _STOP_WORDS and len(w) >= 3) < 2:
+                continue
+            if tri not in seen_in_turn:
+                seen_in_turn.add(tri)
+                turn_counts[tri] = turn_counts.get(tri, 0) + 1
+    return sum(1 for c in turn_counts.values() if c >= 3)
+
+
 def metrics(turns):
     starts = set()
-    parrots = leaks = in_range = 0
+    parrots = leaks = in_range = cliches = question_endings = 0
     for t in turns:
         reply = t["reply"]
         starts.add(_opening_signature(reply))
         parrots += int(_is_parrot(t["user"], reply))
         leaks += int(bool(PROSE_LEAK.search(reply)))
         in_range += int(160 <= t["words"] <= 360)
+        cliches += len(PROSE_CLICHE.findall(reply))
+        if reply.rstrip().endswith(("?", '?"', "?*", "?”", "?'")):
+            question_endings += 1
     size = len(turns)
+    repeated_phrases = _repeated_phrase_count(turns)
+    base_score = 2.5 * (len(starts) + 2 * size - parrots - leaks + in_range) / size
+    allowed_q = max(1, size // 4)
+    cliche_pen = min(3.0, cliches * 0.35)
+    q_pen = min(2.0, max(0, question_endings - allowed_q) * 0.5)
+    rep_pen = min(2.0, repeated_phrases * 0.6)
+    final_score = round(max(0.0, min(10.0, base_score - cliche_pen - q_pen - rep_pen)), 2)
     return dict(
         opening_diversity=len(starts) / size,
         parrots=parrots,
         leaks=leaks,
         in_range=in_range,
-        score=round(
-            2.5 * (len(starts) + 2 * size - parrots - leaks + in_range) / size, 2
-        ),
+        cliches=cliches,
+        question_endings=question_endings,
+        repeated_phrases=repeated_phrases,
+        score=final_score,
     )
 
 
@@ -455,11 +501,13 @@ async def grade(ws, cfg, key, scenario, job):
         job["current"] += 1
         job["logs"].append(f"{key} · turn {i + 1}")
     static = metrics(turns)
+    # Put weaknesses/critique BEFORE scores so the judge commits to concrete flaws
+    # before assigning numeric scores (reduces auto-regressive grade inflation).
     example = dict(
-        scores=dict(voice=9.2, pacing=8.8, initiative=8.6, craft=8.2, taste=9.0),
-        strengths=["Distinct observational voice"],
         weaknesses=["Brief replies repeat a gesture"],
+        strengths=["Distinct observational voice"],
         suggestions=["Give first_mes a concrete sensory cue and vary the repertoire."],
+        scores=dict(voice=9.2, pacing=8.8, initiative=8.6, craft=8.2, taste=9.0),
     )
     if ws.mock:
         example["scores"]["voice"] -= dict(Amara=0.8, Julian=0.4).get(key, 0)

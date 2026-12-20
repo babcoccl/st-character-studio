@@ -170,8 +170,8 @@ async def run_cli(provider: LLMProviderConfig, prompt: str) -> str:
             temp.unlink(missing_ok=True)
 
 
-async def http_completion(provider, messages, contract=None):
-    body = dict(model=provider.model, messages=messages, temperature=0.75)
+async def http_completion(provider, messages, contract=None, *, temperature=0.75):
+    body = dict(model=provider.model, messages=messages, temperature=temperature)
     if contract:
         body["response_format"] = dict(
             type="json_schema",
@@ -225,6 +225,7 @@ async def complete_json(
     json_schema: dict,
     *,
     capture=None,
+    temperature=0.75,
 ) -> dict:
     if provider.provider_type == "cli_command":
         prompt = (
@@ -241,6 +242,7 @@ async def complete_json(
                 dict(role="user", content=user_prompt),
             ],
             json_schema,
+            temperature=temperature,
         )
     if capture is not None:
         capture["raw_preview"] = preview(provider, raw)
