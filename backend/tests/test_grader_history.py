@@ -162,6 +162,23 @@ def test_missing_character_roster_scope_and_failed_sync(studio):
     assert client.get(url).status_code == 404
 
 
+def test_reused_name_cannot_restore_deleted_character(studio):
+    ws, client = studio
+    original = grade(client)
+    (plain,) = run(client, "grader/run", characters=["Elena"], persona="Witty", turns=1)
+    assert client.delete("/api/characters/Elena").is_success
+    assert client.post("/api/characters", params={"name": "Elena"}).is_success
+    replacement = cards.read(ws.cfg, "Elena")
+    for uid in (original, plain):
+        assert client.get(f"{RUNS}/{uid}/card-diff").status_code == 409
+        assert client.post(f"{RUNS}/{uid}/restore").status_code == 409
+    assert cards.read(ws.cfg, "Elena") == replacement
+    assert client.post(UNDO).status_code == 404
+    (new,) = run(client, "grader/run", characters=["Elena"], persona="Witty", turns=1)
+    assert client.get(f"{RUNS}/{new}/card-diff").json()["identical"]
+    assert client.get(f"{RUNS}/{original}/card-diff?against={new}").is_success
+
+
 def test_cleanup_modes_and_preview(studio):
     ws, client = studio
     best, middle, latest = [grade(client) for _ in range(3)]

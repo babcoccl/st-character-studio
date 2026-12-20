@@ -292,15 +292,8 @@ def metrics(turns):
     )
 
 
-def campaign_marker(ws, cfg, key):
-    # Deleting a character starts a new lifetime without erasing old reports.
-    return child(ws.data / "campaigns" / cards.roster_id(cfg), safe(key) + ".json")
-
-
-def start_relationship(ws, cfg, key, scenario, profile):
+def start_relationship(ws, cfg, key, scenario, profile, lifetime):
     campaign = bond.create_initial_campaign_state(profile)
-    marker = campaign_marker(ws, cfg, key)
-    lifetime = json.loads(marker.read_bytes())["id"] if marker.exists() else ""
     roster_id = cards.roster_id(cfg)
     replay = None
     if scenario.replay_of:
@@ -342,7 +335,7 @@ def start_relationship(ws, cfg, key, scenario, profile):
         if any(need["id"] == original_need for need in profile.get("need_pool", [])):
             scene["tonights_need"] = original_need
     scene["public"] = scenario.public_scene
-    return dict(campaign=campaign, scene=scene), lifetime
+    return dict(campaign=campaign, scene=scene)
 
 
 async def classify(ws, cfg, profile, history, index):
@@ -398,6 +391,7 @@ async def grade(ws, cfg, key, scenario, job):
     started = datetime.now(timezone.utc).isoformat()
     with LOCK:
         card = cards.canonical(cards.read(cfg, key))
+        lifetime = grader_history.character_lifetime(ws, cfg, key)
     d = card["data"]
     rules = preferences(
         cfg.preferences_path, key, d.get("tags", []) + [d.get("genre", "")]
@@ -419,7 +413,7 @@ async def grade(ws, cfg, key, scenario, job):
             ext["relationship_profile"], escalation_profile=ext["escalation_profile"]
         )
         with LOCK:
-            state, lifetime = start_relationship(ws, cfg, key, scenario, relationship)
+            state = start_relationship(ws, cfg, key, scenario, relationship, lifetime)
         known = set(state["campaign"]["discovered_preferences"])
         hidden = {p["id"] for p in relationship["preferences"] if p["hidden"]}
         unlocked = {}
@@ -558,6 +552,7 @@ async def grade(ws, cfg, key, scenario, job):
         id=run_id,
         character=key,
         roster_id=cards.roster_id(cfg),
+        lifetime=lifetime,
         started=started,
         created=now.isoformat(),
         overall=overall,

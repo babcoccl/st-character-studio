@@ -12,6 +12,18 @@ from . import cards
 from .config import LOCK, atomic
 
 
+def campaign_marker(ws, cfg, key):
+    # Deleting a character starts a new lifetime without erasing old reports.
+    return cards.child(
+        ws.data / "campaigns" / cards.roster_id(cfg), cards.safe(key) + ".json"
+    )
+
+
+def character_lifetime(ws, cfg, key):
+    marker = campaign_marker(ws, cfg, key)
+    return json.loads(marker.read_bytes())["id"] if marker.exists() else ""
+
+
 def report_path(ws, uid):
     return cards.child(ws.data / "grader_runs", cards.safe(uid) + ".json")
 
@@ -161,11 +173,10 @@ def cleanup(ws, request):
         )
 
 
-def _snapshot(ws, uid):
-    report = detail(ws, uid)
+def _snapshot(ws, report):
     if not report["has_snapshot"]:
         raise HTTPException(404, "Snapshot not captured for legacy run")
-    card = json.loads(snapshot_path(ws, uid).read_bytes())
+    card = json.loads(snapshot_path(ws, report["id"]).read_bytes())
     if card["data"]["name"] != report["character"]:
         raise HTTPException(409, "Snapshot does not match this character")
     return card
@@ -199,8 +210,17 @@ def _revision(card):
 
 
 def _restore_pair(ws, uid):
-    after = _snapshot(ws, uid)
-    before = cards.canonical(cards.read(ws.cfg, after["data"]["name"]))
+    report = detail(ws, uid)
+    after = _snapshot(ws, report)
+    key = report["character"]
+    before = cards.canonical(cards.read(ws.cfg, key))
+    lifetime = report.get(
+        "lifetime", report.get("relationship", {}).get("lifetime", "")
+    )
+    if lifetime != character_lifetime(ws, ws.cfg, key):
+        raise HTTPException(
+            409, "This run belongs to a deleted character with the same name"
+        )
     cards.visual(after)["avatar_file"] = cards.visual(before)["avatar_file"]
     return before, after
 
@@ -209,7 +229,8 @@ def diff(ws, uid, against=None):
     with LOCK:
         if against:
             # The comparison panel reads left to right, primary (A) then baseline (B).
-            before, after = _snapshot(ws, uid), _snapshot(ws, against)
+            before = _snapshot(ws, detail(ws, uid))
+            after = _snapshot(ws, detail(ws, against))
         else:
             before, after = _restore_pair(ws, uid)
         changes = _changes(before, after)

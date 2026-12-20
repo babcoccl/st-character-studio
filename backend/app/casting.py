@@ -11,7 +11,7 @@ from uuid import NAMESPACE_URL, uuid5
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, NonNegativeInt, model_validator
 
-from . import cards, comfy, datasets, llm
+from . import cards, comfy, datasets, grader_history
 from .config import LOCK, atomic
 
 
@@ -107,7 +107,7 @@ def clear(ws, cfg, key):
 
 
 def _lifetime(ws, cfg, key):
-    marker = llm.campaign_marker(ws, cfg, key)
+    marker = grader_history.campaign_marker(ws, cfg, key)
     return marker.read_bytes() if marker.exists() else b""
 
 
