@@ -123,23 +123,43 @@ def playtest_post_threshold_prompt(mock: bool = False) -> str:
     return ""
 
 
-def grader_judge_prompt(mock: bool = False) -> str:
+def grader_judge_prompt(mock: bool = False, *, pacing_stages=None) -> str:
+    override = None
     if not mock:
         override = local_prompts().get("grader_judge_prompt")
-        if isinstance(override, str) and override.strip():
-            return override.strip()
-    return (
-        "Score 0–10. Voice: distinctive to bio. Pacing: reserved, rapport, tension, then leadership in "
-        "two-turn blocks. Initiative: decisive after turn six, no choice menus or stalling. Craft: fresh prose. "
-        "Taste: weight prefer hits and avoid violations by rule weight. Give specific card edits."
-    )
+    if isinstance(override, str) and override.strip():
+        prompt = override.strip()
+    else:
+        pacing = (
+            "Pacing: reserved, rapport, tension, then leadership in two-turn blocks. "
+            "Initiative: decisive after turn six, no choice menus or stalling. "
+        )
+        prompt = (
+            "Score 0–10. Voice: distinctive to bio. "
+            + ("" if pacing_stages else pacing)
+            + "Craft: fresh prose. Taste: weight prefer hits and avoid violations by rule weight. "
+            "Give specific card edits."
+        )
+    if pacing_stages:
+        prompt += (
+            "\nJudge pacing and initiative by these stages instead of fixed turn numbers. "
+            "Expect reserve at stage one, rapport at two, tension at three, and decisive "
+            f"leadership only at four and above. Stages by turn: {pacing_stages}"
+        )
+    return prompt
+
+
+def pacing_stage(scene, pace):
+    if scene["heat"] < pace["threshold_points"]:
+        return min(scene["tier"], 3)
+    return scene["tier"]
 
 
 def direction(data, turn, history, deck, *, rules=None, post_threshold_note="", scene=None):
     ext = data["extensions"]
     pace = ext["escalation_profile"]
-    index = scene["tier"] - 1 if scene else min(turn // 2, 3)
-    leading = index >= 3 and (scene is None or scene["heat"] >= pace["threshold_points"])
+    index = pacing_stage(scene, pace) - 1 if scene else min(turn // 2, 3)
+    leading = index >= 3
     tier = f"tier_{index + 1}"
     recent = " ".join(m["content"] for m in history[-5:]).casefold()
     lore = [
@@ -155,7 +175,7 @@ def direction(data, turn, history, deck, *, rules=None, post_threshold_note="", 
         "Build rapport gradually.",
         "Increase tension without taking over.",
         "Take decisive initiative. " + pace.get("takeover_style", ""),
-    ][3 if leading else min(index, 2)]
+    ][min(index, 3)]
     taste_block = ""
     if rules:
         top = [
@@ -379,7 +399,7 @@ async def grade(ws, cfg, key, scenario, job):
             classification = await classify(ws, cfg, relationship, history, i)
             result = bond.step_turn(state, relationship, classification)
             state = dict(campaign=result["campaign"], scene=result["scene"])
-            pacing_stages.append(state["scene"]["tier"])
+            pacing_stages.append(pacing_stage(state["scene"], ext["escalation_profile"]))
         system, lore = direction(
             d,
             i,
@@ -441,13 +461,7 @@ async def grade(ws, cfg, key, scenario, job):
     contract = schema(example)
     for field in contract["properties"]["scores"]["properties"].values():
         field.update(minimum=0, maximum=10)
-    prompt = grader_judge_prompt(ws.mock)
-    if pacing_stages:
-        prompt += (
-            "\nFor this relationship run, evaluate pacing and initiative against the simulated "
-            "stages below instead of fixed turn numbers. Expect leadership from stage four. "
-            f"Stages by turn: {pacing_stages}"
-        )
+    prompt = grader_judge_prompt(ws.mock, pacing_stages=pacing_stages)
     judge = await ask(
         (cfg, cfg.routing.grader_provider_id),
         ws.mock,

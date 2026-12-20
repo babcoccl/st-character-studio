@@ -198,6 +198,43 @@ def test_direction_uses_simulated_milestones():
     assert "Reveal the route" in early and "Lead now" in early
 
 
+def test_judge_and_direction_wait_for_takeover_threshold(tmp_path, monkeypatch):
+    ws = Workspace(tmp_path, True)
+    create_app(ws)
+    card = cards.read(ws.cfg, "Elena")
+    ext = card["data"]["extensions"]
+    pace = ext["escalation_profile"]
+    for milestone, at in zip(pace["milestones"], [0, 1, 2, 3]):
+        milestone["at"] = at
+    pace["milestones"][3]["unlock_behavior"] = "Lead the expedition."
+    ext["tier_actions"]["tier_4"] = ["Take charge."]
+    cards.save(ws.cfg, "Elena", card)
+    prompts = []
+
+    async def capture(route, mock, messages, example, contract=None):
+        prompts.append(messages[0]["content"])
+        return example
+
+    monkeypatch.setattr(llm, "ask", capture)
+    scenario = llm.Scenario(
+        characters=["Elena"], persona="Curious", relationship="fresh", turns=1
+    )
+    uid = asyncio.run(
+        llm.grade(ws, ws.cfg, "Elena", scenario, dict(logs=[], current=0))
+    )
+    scene = json.loads((ws.data / "grader_runs" / (uid + ".json")).read_bytes())[
+        "relationship"
+    ]["scene"]
+    assert scene["tier"] == 4 and scene["heat"] < pace["threshold_points"]
+    assert "Lead the expedition" not in prompts[1] and "Take charge" not in prompts[1]
+    assert "Stages by turn: [3]" in prompts[2] and "turn six" not in prompts[2]
+    scene["heat"] = pace["threshold_points"]
+    assert llm.pacing_stage(scene, pace) == 4
+    assert (
+        "Lead the expedition" in llm.direction(card["data"], 0, [], {}, scene=scene)[0]
+    )
+
+
 def test_live_classifier_routes_only_the_classification_contract(tmp_path, monkeypatch):
     ws = Workspace(tmp_path, False)
     ws.cfg.routing.grader_provider_id = "devin_cli_astra"
