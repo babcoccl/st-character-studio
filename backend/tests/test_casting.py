@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import cards, comfy, datasets, wardrobe
-from app.config import Settings, Workspace
+from app.config import Settings, Workspace, atomic
 from app.main import create_app
 from test_workbench import check_avatar, run
 
@@ -164,6 +164,16 @@ def test_gallery_lifecycle(studio, monkeypatch):
         assert calls[-1][1]["width"] == 832
     assert client.delete(BASE).is_success
     assert not (ws.data / "casting/elena").exists()
+
+
+def test_repair_invalid_avatar_filename(studio):
+    ws, client = studio
+    card = client.get(BASE).json()
+    cards.visual(card)["avatar_file"] = "Elena.jpg"
+    atomic(ws.cfg.cards_dir / "Elena.json", card)
+    cards.visual(card)["avatar_file"] = "Elena.png"
+    client.put(BASE + "?sync_png=true", json=card).raise_for_status()
+    assert client.get(BASE + "/avatar").is_success
 
 
 def test_avatar_filename_change_invalidates_selection(studio, monkeypatch):

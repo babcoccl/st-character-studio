@@ -154,6 +154,20 @@ def _store(ws, cfg, key, lifetime, section, seed, raw, *, initial=False, **metad
             datasets.picture(path, old["filename"]).unlink(missing_ok=True)
 
 
+def avatar_changed(cfg, previous, updated):
+    target = cards.avatar(cfg, updated)
+    old_name = cards.visual(previous).get("avatar_file")
+    if old_name == target.name:
+        return False
+    if not isinstance(old_name, str) or old_name.casefold() != target.name.casefold():
+        return True
+    try:
+        return not cards.avatar(cfg, previous).samefile(target)
+    except (HTTPException, OSError):
+        # Missing or invalid old references must still be replaceable.
+        return True
+
+
 @contextmanager
 def avatar_change(ws, cfg, key, face_id=None):
     """Keep casting selection in sync with the avatar write or card save."""
