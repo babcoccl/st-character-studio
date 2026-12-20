@@ -358,10 +358,11 @@ h3 svg {
 .tabs {
   border-bottom: 1px solid var(--line);
   overflow: auto;
-  gap: 22px;
+  gap: clamp(12px, 1.3vw, 22px);
   scrollbar-width: thin;
 }
 .tabs button {
+  flex-shrink: 0;
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
@@ -385,6 +386,34 @@ h3 svg {
   min-width: 0;
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+.relationship-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(245px, 32%);
+  gap: 18px;
+  align-items: start;
+}
+.relationship-preview {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100dvh - 190px);
+  overflow: auto;
+}
+.relationship-summary {
+  background: linear-gradient(125deg, #25232a, var(--panel));
+  border-top: 2px solid var(--gold);
+}
+.relationship-summary .badge {
+  font-size: 12px;
+  padding: 5px 9px;
+  white-space: normal;
+}
+.relationship-summary pre {
+  white-space: pre-wrap;
+}
+@media (max-width: 1080px) {
+  .relationship-layout { grid-template-columns: minmax(0, 1fr); }
+  .relationship-preview { position: static; max-height: none; grid-row: 1; }
 }
 .subpanel {
   background: #15161b;

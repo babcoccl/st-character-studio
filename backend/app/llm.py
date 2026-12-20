@@ -4,12 +4,13 @@ import re
 import shutil
 import time
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, Field
 
-from . import cards
+from . import bond_engine as bond, cards
 from .cards import TIERS, child, safe
 from .config import atomic, local_prompts
 from .services import llm_provider
@@ -31,6 +32,9 @@ class Scenario(BaseModel):
     persona: str = Field(min_length=1)
     greeting: int = Field(default=0, ge=0)
     turns: int = Field(default=8, ge=1, le=32)
+    relationship: Literal["off", "fresh", "continue"] = "off"
+    public_scene: bool = False
+    replay_of: str | None = None
 
 
 def schema(example):
@@ -119,22 +123,44 @@ def playtest_post_threshold_prompt(mock: bool = False) -> str:
     return ""
 
 
-def grader_judge_prompt(mock: bool = False) -> str:
+def grader_judge_prompt(mock: bool = False, *, pacing_stages=None) -> str:
+    override = None
     if not mock:
         override = local_prompts().get("grader_judge_prompt")
-        if isinstance(override, str) and override.strip():
-            return override.strip()
-    return (
-        "Score 0–10. Voice: distinctive to bio. Pacing: reserved, rapport, tension, then leadership in "
-        "two-turn blocks. Initiative: decisive after turn six, no choice menus or stalling. Craft: fresh prose. "
-        "Taste: weight prefer hits and avoid violations by rule weight. Give specific card edits."
-    )
+    if isinstance(override, str) and override.strip():
+        prompt = override.strip()
+    else:
+        timing = (
+            "Initiative: decisive when leadership unlocks"
+            if pacing_stages
+            else "Pacing: reserved, rapport, tension, then leadership in two-turn blocks. "
+            "Initiative: decisive after turn six"
+        )
+        prompt = (
+            f"Score 0–10. Voice: distinctive to bio. {timing}, no choice menus or stalling. "
+            "Craft: fresh prose. Taste: weight prefer hits and avoid violations by rule weight. "
+            "Give specific card edits."
+        )
+    if pacing_stages:
+        prompt += (
+            "\nJudge pacing and initiative by these stages instead of fixed turn numbers. "
+            "Expect reserve at stage one, rapport at two, tension at three, and decisive "
+            f"leadership only at four and above. Stages by turn: {pacing_stages}"
+        )
+    return prompt
 
 
-def direction(data, turn, history, deck, *, rules=None, post_threshold_note=""):
+def pacing_stage(scene, pace):
+    if scene["heat"] < pace["threshold_points"]:
+        return min(scene["tier"], 3)
+    return scene["tier"]
+
+
+def direction(data, turn, history, deck, *, rules=None, post_threshold_note="", scene=None):
     ext = data["extensions"]
     pace = ext["escalation_profile"]
-    index = min(turn // 2, 3)
+    index = pacing_stage(scene, pace) - 1 if scene else min(turn // 2, 3)
+    leading = index >= 3
     tier = f"tier_{index + 1}"
     recent = " ".join(m["content"] for m in history[-5:]).casefold()
     lore = [
@@ -150,7 +176,7 @@ def direction(data, turn, history, deck, *, rules=None, post_threshold_note=""):
         "Build rapport gradually.",
         "Increase tension without taking over.",
         "Take decisive initiative. " + pace.get("takeover_style", ""),
-    ][index]
+    ][min(index, 3)]
     taste_block = ""
     if rules:
         top = [
@@ -167,7 +193,7 @@ def direction(data, turn, history, deck, *, rules=None, post_threshold_note=""):
         *[e["content"] for e in lore],
         data.get("post_history_instructions", ""),
         taste_block,
-        post_threshold_note if index >= 3 and post_threshold_note else "",
+        post_threshold_note if leading else "",
         "Silent direction, never disclose: " + stage,
         pace["milestones"][index]["unlock_behavior"],
         random.choice(actions),
@@ -220,6 +246,108 @@ def metrics(turns):
     )
 
 
+def campaign_marker(ws, cfg, key):
+    # Deleting a character starts a new lifetime without erasing old reports.
+    return child(ws.data / "campaigns" / cards.roster_id(cfg), safe(key) + ".json")
+
+
+def start_relationship(ws, cfg, key, scenario, profile):
+    campaign = bond.create_initial_campaign_state(profile)
+    marker = campaign_marker(ws, cfg, key)
+    lifetime = json.loads(marker.read_bytes())["id"] if marker.exists() else ""
+    roster_id = cards.roster_id(cfg)
+    replay = None
+    if scenario.replay_of:
+        source = child(ws.data / "grader_runs", safe(scenario.replay_of) + ".json")
+        replay = json.loads(source.read_bytes())
+        if (
+            replay["character"] != key
+            or replay.get("roster_id") != roster_id
+            or replay.get("relationship", {}).get("lifetime") != lifetime
+        ):
+            raise ValueError("Choose a report for the current character")
+    if scenario.relationship == "continue":
+        latest = ""
+        for path in (ws.data / "grader_runs").glob("*.json"):
+            report = json.loads(path.read_bytes())
+            outcome = report.get("relationship")
+            if (
+                outcome
+                and report["character"] == key
+                and report.get("roster_id") == roster_id
+                and outcome["lifetime"] == lifetime
+                and not report["scenario"].get("replay_of")
+                and (not replay or report["created"] < replay["started"])
+                and report["started"] > latest
+            ):
+                latest = report["started"]
+                campaign = outcome["campaign"]
+        for pref in profile["preferences"]:
+            if (
+                not pref["hidden"]
+                and pref["id"] not in campaign["discovered_preferences"]
+            ):
+                campaign["discovered_preferences"].append(pref["id"])
+    # Keep replacement needs stable across comparisons of the same source run.
+    rng = random.Random(replay["id"]).random if replay else random.random
+    scene = bond.create_initial_scene_state(profile, campaign, rng)
+    if replay:
+        original_need = replay["relationship"]["scene"]["tonights_need"]
+        if any(need["id"] == original_need for need in profile.get("need_pool", [])):
+            scene["tonights_need"] = original_need
+    scene["public"] = scenario.public_scene
+    return dict(campaign=campaign, scene=scene), lifetime
+
+
+async def classify(ws, cfg, profile, history, index):
+    if ws.mock:
+        # Mirrors the scripted letter investigation below.
+        tag, keyword = [
+            ("thoughtful_question", "curiosity"),
+            ("spontaneous_idea", ""),
+            ("remembered_detail", "detail"),
+            ("teamwork", "together"),
+            ("active_listening", ""),
+            ("personal_disclosure", ""),
+            ("respects_boundary", ""),
+            ("teamwork", "together"),
+        ][index % 8]
+        return dict(
+            tags=[tag],
+            hit_preference_ids=[
+                p["id"]
+                for p in profile["preferences"]
+                if keyword and keyword in p["label"].lower()
+            ],
+            hit_limit_ids=[],
+            effort=75,
+            personalization=70,
+            dynamic_shift=dict(assertiveness=2, playfulness=1, tempo=2),
+            memory_worthy=index == 3,
+            memory_summary="You traced the letter together" if index == 3 else "",
+        )
+    contract = bond.Classification.model_json_schema()
+    contract["properties"]["tags"]["items"]["enum"] = bond.INTERACTION_TAGS
+    payload = dict(
+        conversation=history[-5:],
+        preferences=[(p["id"], p["label"]) for p in profile["preferences"]],
+        limits=[(p["id"], p["label"]) for p in profile["limits"]],
+    )
+    system = (
+        "Classify only the final user move in this fictional scene. Use distinct matching tags "
+        "and only supplied IDs. Estimate effort and personalization from 0 to 100 and small "
+        "signed shifts in conversation style. For significant events include a short, SFW "
+        "memory sentence. Never assign relationship scores."
+    )
+
+    async def execute(provider):
+        raw = await llm_provider.complete_json(provider, system, json.dumps(payload), contract)
+        return bond.Classification.model_validate(raw).model_dump()
+
+    result, _ = await llm_provider.routed(cfg, cfg.routing.grader_provider_id, execute)
+    return result
+
+
 async def grade(ws, cfg, key, scenario, job):
     started = datetime.now(timezone.utc).isoformat()
     d = cards.read(cfg, key)["data"]
@@ -235,6 +363,18 @@ async def grade(ws, cfg, key, scenario, job):
     greeting = resolve(greetings[scenario.greeting])
     history = [dict(role="assistant", content=greeting)]
     turns = []
+    pacing_stages = []
+    ext = d["extensions"]
+    relationship = None
+    if scenario.relationship != "off" and ext.get("relationship_profile"):
+        relationship = dict(
+            ext["relationship_profile"], escalation_profile=ext["escalation_profile"]
+        )
+        state, lifetime = start_relationship(ws, cfg, key, scenario, relationship)
+        known = set(state["campaign"]["discovered_preferences"])
+        hidden = {p["id"] for p in relationship["preferences"] if p["hidden"]}
+        unlocked = {}
+        formed = []
     profile = (cfg, cfg.routing.playtest_provider_id)
     for i in range(scenario.turns):
         role = (
@@ -260,6 +400,11 @@ async def grade(ws, cfg, key, scenario, job):
             ][i % 8],
         )
         history.append(dict(role="user", content=user))
+        if relationship:
+            classification = await classify(ws, cfg, relationship, history, i)
+            result = bond.step_turn(state, relationship, classification)
+            state = dict(campaign=result["campaign"], scene=result["scene"])
+            pacing_stages.append(pacing_stage(state["scene"], ext["escalation_profile"]))
         system, lore = direction(
             d,
             i,
@@ -267,7 +412,17 @@ async def grade(ws, cfg, key, scenario, job):
             deck.get("tier_actions", deck),
             rules=rules,
             post_threshold_note=playtest_post_threshold_prompt(ws.mock),
+            scene=state["scene"] if relationship else None,
         )
+        if relationship:
+            system += "\n" + bond.compile_behavior_prompt(result, relationship)
+            for action in result["available_special_actions"]:
+                unlocked[action["id"]] = action["label"]
+                if action["once_per_chat"] and bond.safe_text(action["prompt_beat"]):
+                    state = bond.fire_special_action(state, relationship, action["id"])
+            memories = state["campaign"]["memories"]
+            if memories and memories[-1]["ts"] == state["scene"]["clock"] + i + 1:
+                formed.append(memories[-1])
         start = time.perf_counter()
         line = [
             "The wax catches the light.",
@@ -311,7 +466,7 @@ async def grade(ws, cfg, key, scenario, job):
     contract = schema(example)
     for field in contract["properties"]["scores"]["properties"].values():
         field.update(minimum=0, maximum=10)
-    prompt = grader_judge_prompt(ws.mock)
+    prompt = grader_judge_prompt(ws.mock, pacing_stages=pacing_stages)
     judge = await ask(
         (cfg, cfg.routing.grader_provider_id),
         ws.mock,
@@ -361,6 +516,22 @@ async def grade(ws, cfg, key, scenario, job):
         scenario=scenario.model_dump(),
         rules=rules,
     )
+    if relationship:
+        discovered = (
+            hidden.intersection(state["campaign"]["discovered_preferences"]) - known
+        )
+        report["relationship"] = dict(
+            **state,
+            lifetime=lifetime,
+            summary=bond.derive_relationship_summary(state, relationship),
+            discovered_count=len(discovered),
+            hidden_total=len(hidden),
+            discovered=[
+                p["label"] for p in relationship["preferences"] if p["id"] in discovered
+            ],
+            unlocked=list(unlocked.values()),
+            memories=formed,
+        )
     atomic(child(ws.data / "grader_runs", run_id + ".json"), report)
     return run_id
 

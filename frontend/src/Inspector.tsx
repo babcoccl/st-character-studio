@@ -98,7 +98,11 @@ export function Inspector({
       persona: Object.values(scripts)[0],
       turns: 8,
     };
-    await start("grader/run", { ...scenario, characters: [name] });
+    await start("grader/run", {
+      ...scenario,
+      characters: [name],
+      replay_of: scenario.replay_of ?? report?.id,
+    });
     await ctx.refreshRoster();
     suggestGrade(false);
     notify("Evaluation updated for " + name);

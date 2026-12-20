@@ -1,0 +1,39 @@
+{
+  "profile": {
+    "temperament": {"sensitivity": 50, "forgiveness": 25, "patience": -20, "openness": 30},
+    "preferences": [
+      {"id":"visible", "label":"Honesty", "category":"values", "score":60, "importance":80, "hidden":false},
+      {"id":"wit", "label":"Dry humor", "category":"conversation", "score":80, "importance":70, "hidden":true, "min_tier":1}
+    ],
+    "limits": [
+      {"id":"pressure","label":"Pushy pressure","severity":"soft","condition":"pre_threshold"},
+      {"id":"secret","label":"Sharing a private story","severity":"firm","condition":"public"}
+    ],
+    "special_actions":[
+      {"id":"map","label":"Shares the map","prompt_beat":"Share the map with {{user}}.","requires":{"min_tier":2,"trust":5,"comfort":0,"playfulness":10},"once_per_chat":true}
+    ],
+    "need_pool":[
+      {"id":"laugh","label":"Needs a laugh","boost_tags":["witty_banter"]},
+      {"id":"adventure","label":"Seeks adventure","boost_tags":["bold_dare"]}
+    ]
+  },
+  "base": {
+    "tags": [], "hit_preference_ids": [], "hit_limit_ids": [], "effort": 75, "personalization": 80,
+    "dynamic_shift": {"assertiveness": 4, "playfulness": 6, "tempo": 2},
+    "memory_worthy": false, "memory_summary": ""
+  },
+  "turns": [
+    {"tags":["witty_banter","remembered_detail"],"hit_preference_ids":["wit"],"memory_worthy":true,"memory_summary":"You remembered the lighthouse"},
+    {"tags":["witty_banter","active_listening"],"hit_preference_ids":["wit"]},
+    {"tags":["witty_banter"]},
+    {"tags":["witty_banter"]},
+    {"tags":["pushy_pressure","interruption","broken_promise"],"hit_limit_ids":["pressure","secret"],"memory_summary":"You broke a promise"},
+    {"tags":["teamwork","keeps_promise"]},
+    {"tags":["sincere_apology","respects_boundary"]},
+    {"tags":["playful_defusal"]},
+    {"tags":["shared_interest"],"memory_summary":"Trust 42 points at Inferno","memory_worthy":true},
+    {"tags":["offers_support","personal_disclosure"]},
+    {"tags":["witty_banter"]},
+    {"tags":["bold_dare","spontaneous_idea"]}
+  ]
+}

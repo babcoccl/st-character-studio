@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Refine } from "./Refine";
 import { Portrait } from "./Portrait";
+import { Relationship } from "./Relationship";
 import { WandSparkles, ArrowLeft } from "lucide-react";
 import {
   Plus,
@@ -11,6 +12,7 @@ import {
   Save,
   UserRound,
   SlidersHorizontal,
+  Handshake,
   Shirt,
   ListMusic,
   Waypoints,
@@ -40,6 +42,7 @@ import {
 const tabs = [
   "Visual & LoRA",
   "Pacing",
+  "Relationship",
   "Wardrobe",
   "Repertoire",
   "Story arc",
@@ -49,6 +52,7 @@ const tabs = [
 const icons = [
   ScanFace,
   SlidersHorizontal,
+  Handshake,
   Shirt,
   ListMusic,
   Waypoints,
@@ -447,6 +451,14 @@ export default function Editor({ ctx }: { ctx: Context }) {
               </>
             )}
             {tab === 2 && (
+              <Relationship
+                key={d.name}
+                profile={e.relationship_profile}
+                pace={p}
+                change={change}
+              />
+            )}
+            {tab === 3 && (
               <>
                 <Records
                   items={w.outfits}
@@ -462,7 +474,7 @@ export default function Editor({ ctx }: { ctx: Context }) {
                 />
               </>
             )}
-            {tab === 3 &&
+            {tab === 4 &&
               p.milestones.map((m: Row, i: number) => (
                 <details key={i} className="panel" open={!i}>
                   <summary>{m.label}</summary>
@@ -473,7 +485,7 @@ export default function Editor({ ctx }: { ctx: Context }) {
                   />
                 </details>
               ))}
-            {tab === 4 &&
+            {tab === 5 &&
               e.story_arc.map((act: Row, i: number) => (
                 <section className="panel grid" key={i}>
                   <Input type="number" obj={act} k="act" change={change} />
@@ -481,7 +493,7 @@ export default function Editor({ ctx }: { ctx: Context }) {
                   {field(act, "goal", "Goal", 3, true)}
                 </section>
               ))}
-            {tab === 5 && (
+            {tab === 6 && (
               <section className="panel grid">
                 {[
                   "creator_notes",
@@ -502,7 +514,7 @@ export default function Editor({ ctx }: { ctx: Context }) {
                 />
               </section>
             )}
-            {tab === 6 && (
+            {tab === 7 && (
               <Records
                 items={(d.character_book.entries ??= [])}
                 fields={["name"]}

@@ -5,6 +5,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     server: {
+      fs: { allow: [".", "../packages/bond-engine"] },
       host: "127.0.0.1",
       port: 5173,
       strictPort: true,

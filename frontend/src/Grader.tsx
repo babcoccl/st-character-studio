@@ -9,6 +9,7 @@ import {
   Info,
 } from "lucide-react";
 import { Context, Row, enc, title, useJob, useLoad } from "./ui";
+import { RelationshipSummary } from "./Relationship";
 import {
   scripts,
   keys,
@@ -23,7 +24,9 @@ export default function Grader({ ctx }: { ctx: Context }) {
   const [names, pick] = useState(ctx.name ? [ctx.name] : []),
     [greeting, choose] = useState(0),
     [persona, edit] = useState(Object.values(scripts)[0]),
-    [turns, length] = useState(8);
+    [turns, length] = useState(8),
+    [relationship, setRelationship] = useState("fresh"),
+    [publicScene, setPublicScene] = useState(false);
   const [first, select] = useState(ctx.initialRunId || ""),
     [second, compare] = useState(""),
     [sort, order] = useState("overall"),
@@ -41,7 +44,14 @@ export default function Grader({ ctx }: { ctx: Context }) {
   async function run(scenario?: Row) {
     const ids = await start(
       "grader/run",
-      scenario || { characters: names, persona, turns, greeting },
+      scenario || {
+        characters: names,
+        persona,
+        turns,
+        greeting,
+        relationship,
+        public_scene: publicScene,
+      },
     );
     await ctx.refreshRoster();
     compare(scenario ? first : "");
@@ -165,6 +175,27 @@ export default function Grader({ ctx }: { ctx: Context }) {
                 onChange={(e) => length(+e.target.value)}
               />
             </label>
+            <label>
+              Relationship
+              <select
+                value={relationship}
+                onChange={(e) => setRelationship(e.target.value)}
+              >
+                <option value="fresh">Fresh start</option>
+                <option value="continue">Continue relationship</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            {relationship !== "off" && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={publicScene}
+                  onChange={(e) => setPublicScene(e.target.checked)}
+                />
+                Public scene
+              </label>
+            )}
             <button
               className="primary"
               disabled={busy || !names.length || !names[0]}
@@ -252,11 +283,23 @@ export default function Grader({ ctx }: { ctx: Context }) {
                     busy={busy}
                     compare
                     regrade={() =>
-                      run({ ...a.scenario, characters: [a.character] })
+                      run({
+                        ...a.scenario,
+                        characters: [a.character],
+                        replay_of: a.scenario.replay_of ?? a.id,
+                      })
                     }
                   />
                   <ScoreBars report={a} baseline={b?.scores} />
                   <Feedback report={a} />
+                  {a.relationship && (
+                    <RelationshipSummary
+                      heading="Relationship outcome"
+                      summary={a.relationship.summary}
+                      actions={a.relationship.unlocked}
+                      details={a.relationship}
+                    />
+                  )}
                 </section>
                 <select
                   value={second}
