@@ -283,7 +283,11 @@ export default function Grader({ ctx }: { ctx: Context }) {
                     busy={busy}
                     compare
                     regrade={() =>
-                      run({ ...a.scenario, characters: [a.character] })
+                      run({
+                        ...a.scenario,
+                        characters: [a.character],
+                        replay_of: a.scenario.replay_of ?? a.id,
+                      })
                     }
                   />
                   <ScoreBars report={a} baseline={b?.scores} />

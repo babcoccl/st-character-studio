@@ -158,6 +158,24 @@ def test_campaign_survives_restart_and_resets_for_replacement(tmp_path):
     assert grade("continue", 1)["campaign"] == fresh["campaign"]
 
 
+def test_comparison_replays_original_campaign_without_advancing_it(tmp_path):
+    ws = Workspace(tmp_path, True)
+    create_app(ws)
+
+    def run(mode, turns, replay_of=None):
+        scenario = llm.Scenario(characters=["Elena"], persona="Curious",
+                                relationship=mode, turns=turns, replay_of=replay_of)
+        uid = asyncio.run(llm.grade(ws, ws.cfg, "Elena", scenario, dict(logs=[], current=0)))
+        return json.loads((ws.data / "grader_runs" / (uid + ".json")).read_bytes())
+
+    run("fresh", 8)
+    original = run("continue", 1)
+    run("fresh", 1)
+    comparison = run("continue", 1, original["id"])
+    assert comparison["relationship"] == original["relationship"]
+    assert not run("continue", 1)["relationship"]["campaign"]["memories"]
+
+
 def test_direction_uses_simulated_milestones():
     data = cards.blank("Ada")["data"]
     milestones = data["extensions"]["escalation_profile"]["milestones"]

@@ -34,6 +34,7 @@ class Scenario(BaseModel):
     turns: int = Field(default=8, ge=1, le=32)
     relationship: Literal["off", "fresh", "continue"] = "off"
     public_scene: bool = False
+    replay_of: str | None = None
 
 
 def schema(example):
@@ -233,6 +234,17 @@ def start_relationship(ws, cfg, key, scenario, profile):
     campaign = bond.create_initial_campaign_state(profile)
     marker = campaign_marker(ws, cfg, key)
     lifetime = json.loads(marker.read_bytes())["id"] if marker.exists() else ""
+    roster_id = cards.roster_id(cfg)
+    replay = None
+    if scenario.replay_of:
+        source = child(ws.data / "grader_runs", safe(scenario.replay_of) + ".json")
+        replay = json.loads(source.read_bytes())
+        if (
+            replay["character"] != key
+            or replay.get("roster_id") != roster_id
+            or replay.get("relationship", {}).get("lifetime") != lifetime
+        ):
+            raise ValueError("Choose a report for the current character")
     if scenario.relationship == "continue":
         latest = ""
         for path in (ws.data / "grader_runs").glob("*.json"):
@@ -241,8 +253,10 @@ def start_relationship(ws, cfg, key, scenario, profile):
             if (
                 outcome
                 and report["character"] == key
-                and report.get("roster_id") == cards.roster_id(cfg)
+                and report.get("roster_id") == roster_id
                 and outcome["lifetime"] == lifetime
+                and not report["scenario"].get("replay_of")
+                and (not replay or report["created"] < replay["started"])
                 and report["started"] > latest
             ):
                 latest = report["started"]
@@ -254,6 +268,8 @@ def start_relationship(ws, cfg, key, scenario, profile):
             ):
                 campaign["discovered_preferences"].append(pref["id"])
     scene = bond.create_initial_scene_state(profile, campaign)
+    if replay:
+        scene["tonights_need"] = replay["relationship"]["scene"]["tonights_need"]
     scene["public"] = scenario.public_scene
     return dict(campaign=campaign, scene=scene), lifetime
 
