@@ -457,9 +457,13 @@ def write_assets(files):
 
 
 def export_paths(cfg, slug, title):
+    try:
+        filename = cards.safe(title)
+    except HTTPException:
+        filename = cards.safe(slug)
     return {
         "card_json_path": cards.child(cfg.campaigns_dir, slug + "_Director.json"),
-        "card_png_path": cards.child(cfg.st_chars_dir, cards.safe(title) + ".png"),
+        "card_png_path": cards.child(cfg.st_chars_dir, filename + ".png"),
         "world_json_path": cards.child(cfg.st_worlds_dir, slug + "_World.json"),
     }
 

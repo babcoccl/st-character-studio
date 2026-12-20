@@ -191,6 +191,21 @@ def test_placeholder_and_collision_protection(studio):
     )
 
 
+def test_export_preserves_subtitle_with_safe_filename(studio):
+    ws, c = studio
+    story = cast_story(c)
+    url = ROOT + "/" + story["id"]
+    title = "Expedition: The Last Crossing"
+    ok(c.put(url, json={**story, "title": title}))
+    result = ok(c.post(url + "/compile"))
+    assert Path(result["card_png_path"]) == ws.cfg.st_chars_dir / (story["id"] + ".png")
+    assert (
+        json.loads(Path(result["card_json_path"]).read_bytes())["data"]["name"] == title
+    )
+    ok(c.delete(url + "?remove_exports=true"))
+    assert not Path(result["card_png_path"]).exists()
+
+
 def test_export_rollback_rename_and_external_edits(studio, monkeypatch):
     ws, c = studio
     story = cast_story(c)
