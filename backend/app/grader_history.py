@@ -237,6 +237,12 @@ def diff(ws, uid, against=None):
         return dict(changes=changes, identical=not changes, revision=_revision(before))
 
 
+def _save_restored(cfg, key, card):
+    # A card can be graded before its first portrait is generated.
+    save = cards.save_and_sync if cards.avatar(cfg, card).exists() else cards.save
+    save(cfg, key, card, replace=True)
+
+
 def restore(ws, uid, revision=None):
     with LOCK:
         before, after = _restore_pair(ws, uid)
@@ -262,7 +268,7 @@ def restore(ws, uid, revision=None):
             ),
         )
         try:
-            cards.save_and_sync(ws.cfg, key, after, replace=True)
+            _save_restored(ws.cfg, key, after)
         except Exception:
             if previous is None:
                 path.unlink(missing_ok=True)
@@ -298,6 +304,6 @@ def undo(ws, key):
             )
         card = backup["card"]
         cards.visual(card)["avatar_file"] = cards.visual(current)["avatar_file"]
-        cards.save_and_sync(ws.cfg, key, card, replace=True)
+        _save_restored(ws.cfg, key, card)
         path.unlink()
         return dict(restored=key, can_undo_restore=False)

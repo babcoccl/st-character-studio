@@ -121,6 +121,21 @@ def test_diff_restore_exact_json_preserve_current_portrait_and_undo(studio):
     assert client.post(UNDO).status_code == 404
 
 
+def test_restore_and_undo_without_a_portrait(studio):
+    ws, client = studio
+    assert client.post("/api/characters", params={"name": "Morgan"}).is_success
+    original = cards.read(ws.cfg, "Morgan")
+    avatar = cards.avatar(ws.cfg, original)
+    assert not avatar.exists()
+    uid = grade(client, "Morgan")
+    cards.save(ws.cfg, "Morgan", {"data": {"description": "An astronomer."}})
+    assert client.post(f"{RUNS}/{uid}/restore").is_success
+    assert cards.read(ws.cfg, "Morgan") == original
+    assert client.post("/api/characters/Morgan/undo-restore").is_success
+    assert cards.read(ws.cfg, "Morgan")["data"]["description"] == "An astronomer."
+    assert not avatar.exists()
+
+
 def test_undo_survives_same_name_restore_in_another_roster(studio):
     ws, client = studio
     original = ws.cfg
