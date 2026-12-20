@@ -166,6 +166,39 @@ def test_gallery_lifecycle(studio, monkeypatch):
     assert not (ws.data / "casting/elena").exists()
 
 
+def test_avatar_filename_change_invalidates_selection(studio, monkeypatch):
+    ws, client = studio
+    client.post(
+        BASE + "/wardrobe/apply-catalog", json=dict(collection_id=1, mode="replace")
+    ).raise_for_status()
+    run(client, "characters/Elena/casting/faces", count=1)
+    client.post(CAST + "/faces/face_01/select").raise_for_status()
+    run(client, "characters/Elena/casting/outfits", count=1)
+    card = client.get(BASE).json()
+    cards.visual(card)["avatar_file"] = "Alternate.png"
+    assert client.put(BASE + "?sync_png=true", json=card).status_code == 404
+    assert client.get(CAST).json()["selected_face_id"] == "face_01"
+
+    alternate = cards.avatar(ws.cfg, card)
+    alternate.write_bytes(client.get("/api/characters/Amara/avatar").content)
+    client.put(BASE, json=card).raise_for_status()
+    gallery = client.get(CAST).json()
+    assert gallery["selected_face_id"] is None and gallery["outfits"][0]["stale"]
+
+    render = comfy.render
+
+    async def check_reference(*args, **kwargs):
+        assert args[7] == alternate
+        return await render(*args, **kwargs)
+
+    monkeypatch.setattr(comfy, "render", check_reference)
+    run(client, "characters/Elena/casting/outfits", rerender_all=True)
+    assert not client.get(CAST).json()["outfits"][0]["stale"]
+    cards.visual(card)["avatar_file"] = "Elena.png"
+    client.put(BASE + "?sync_png=true", json=card).raise_for_status()
+    assert client.get(CAST).json()["outfits"][0]["stale"]
+
+
 def test_batch_grades_saved_character_when_lookbook_fails(studio, monkeypatch):
     _, client = studio
     render = comfy.render

@@ -217,7 +217,17 @@ def create_app(workspace=None):
     @app.put("/api/characters/{key}")
     def put(key: str, card: cards.Card, sync_png: bool = False):
         save = cards.save_and_sync if sync_png else cards.save
-        return save(ws.cfg, key, card.model_dump(exclude_unset=True))
+        updated = card.model_dump(exclude_unset=True)
+        with LOCK:
+            cfg = ws.cfg
+            previous = cards.read(cfg, key)
+            if (
+                cards.visual(previous)["avatar_file"]
+                != cards.visual(updated)["avatar_file"]
+            ):
+                with casting.avatar_change(ws, cfg, key):
+                    return save(cfg, key, updated)
+            return save(cfg, key, updated)
 
     @app.post("/api/characters/{key}/apply-tweak")
     def apply_tweak(key: str, selection: tweaks.Selection):

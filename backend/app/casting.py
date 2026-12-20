@@ -3,6 +3,7 @@
 import json
 import random
 import shutil
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
@@ -153,21 +154,29 @@ def _store(ws, cfg, key, lifetime, section, seed, raw, *, initial=False, **metad
             datasets.picture(path, old["filename"]).unlink(missing_ok=True)
 
 
-def set_avatar(ws, cfg, key, raw, face_id=None):
+@contextmanager
+def avatar_change(ws, cfg, key, face_id=None):
+    """Keep casting selection in sync with the avatar write or card save."""
     with LOCK:
         data = manifest(ws, cfg, key)
         if not data["faces"] and not data["outfits"]:
-            return cards.sync(cfg, key, raw)
+            yield
+            return
         previous = data.copy()
         data["selected_face_id"] = face_id
         if face_id is None:
             data["avatar_revision"] = data.get("avatar_revision", 0) + 1
         _write(ws, cfg, key, data)
         try:
-            cards.sync(cfg, key, raw)
+            yield
         except Exception:
             _write(ws, cfg, key, previous)
             raise
+
+
+def set_avatar(ws, cfg, key, raw, face_id=None):
+    with avatar_change(ws, cfg, key, face_id):
+        cards.sync(cfg, key, raw)
 
 
 def select_face(ws, cfg, key, face_id):
