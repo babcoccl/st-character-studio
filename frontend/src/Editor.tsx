@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { Refine } from "./Refine";
+import { WardrobeCatalog } from "./WardrobeCatalog";
+import { CastingGallery } from "./Casting";
 import { Portrait } from "./Portrait";
 import { Relationship } from "./Relationship";
 import { WandSparkles, ArrowLeft } from "lucide-react";
@@ -386,6 +388,14 @@ export default function Editor({ ctx }: { ctx: Context }) {
                     />
                   </div>
                 </section>
+                <section className="panel">
+                  <CastingGallery
+                    key={ctx.name}
+                    ctx={ctx}
+                    name={ctx.name}
+                    card={card}
+                  />
+                </section>
                 <Records
                   items={v.trait_overrides}
                   fields={["find", "replace"]}
@@ -460,6 +470,15 @@ export default function Editor({ ctx }: { ctx: Context }) {
             )}
             {tab === 3 && (
               <>
+                <WardrobeCatalog
+                  label="Browse 100-set catalog"
+                  name={ctx.name}
+                  dirty={modified}
+                  onApply={(updated) => {
+                    set(updated);
+                    ctx.refreshRoster();
+                  }}
+                />
                 <Records
                   items={w.outfits}
                   fields={["top", "bottom", "footwear", "vibe"]}

@@ -11,12 +11,13 @@ const stages = [
   "Profiles",
   "Prose",
   "Pass 4",
-  "Portrait",
+  "Casting",
+  "Lookbook",
   "Grade",
 ];
 
 function Pipeline({ job }: { job: Row }) {
-  const active = stages.indexOf(job.stage);
+  const active = stages.indexOf(job.stage?.replace(/ [0-9]+\/[0-9]+$/, ""));
   return (
     <section className="pipeline subpanel">
       <div className="between">
@@ -27,7 +28,10 @@ function Pipeline({ job }: { job: Row }) {
       </div>
       <ol aria-label="Generation stages">
         {stages.map((stage, i) => {
-          const skipped = job.skipped?.includes(stage);
+          const skipped =
+            job.skipped?.includes(stage) ||
+            (["Casting", "Lookbook"].includes(stage) &&
+              job.skipped?.includes("Portrait"));
           const state = skipped
             ? "skipped"
             : i < active
@@ -48,7 +52,7 @@ function Pipeline({ job }: { job: Row }) {
               ) : (
                 <i />
               )}
-              {stage}
+              {state === "active" ? job.stage : stage}
             </li>
           );
         })}
@@ -274,6 +278,12 @@ export function Workbench({
                   <span className="batchinfo stack">
                     <strong>{item.name}</strong>
                     {item.archetype && <small>{item.archetype}</small>}
+                    {item.exists && (
+                      <small>
+                        {item.face_count ?? 0} faces ·{" "}
+                        {item.outfit_preview_count ?? 0} looks
+                      </small>
+                    )}
                     {item.exists && (
                       <span className="row wrap">
                         <b className="gold">

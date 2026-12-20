@@ -1,0 +1,176 @@
+[
+  {
+    "wardrobe_profile": {
+      "outfits": [
+        {
+          "top": "Chestnut suede jacket over striped knit",
+          "bottom": "tweed trousers",
+          "footwear": "loafers",
+          "vibe": "Poetry reading in afternoon light."
+        },
+        {
+          "top": "cream polo dress",
+          "bottom": "N/A (one-piece dress)",
+          "footwear": "loafers",
+          "vibe": "Poetry reading in afternoon light."
+        },
+        {
+          "top": "ink raincoat",
+          "bottom": "dark jeans",
+          "footwear": "loafers",
+          "vibe": "Poetry reading in afternoon light."
+        },
+        {
+          "top": "gold cardigan",
+          "bottom": "pleated skirt",
+          "footwear": "loafers",
+          "vibe": "Poetry reading in afternoon light."
+        },
+        {
+          "top": "plum button-down shirt",
+          "bottom": "wide-leg trousers",
+          "footwear": "loafers",
+          "vibe": "Poetry reading in afternoon light."
+        }
+      ],
+      "lingerie": [
+        {
+          "bra": "Chestnut cotton sports bra",
+          "panties": "Chestnut cotton briefs"
+        },
+        {
+          "bra": "cream cotton sports bra",
+          "panties": "cream cotton briefs"
+        },
+        {
+          "bra": "ink cotton sports bra",
+          "panties": "ink cotton briefs"
+        },
+        {
+          "bra": "gold cotton sports bra",
+          "panties": "gold cotton briefs"
+        },
+        {
+          "bra": "plum cotton sports bra",
+          "panties": "plum cotton briefs"
+        }
+      ]
+    }
+  },
+  {
+    "wardrobe_profile": {
+      "outfits": [
+        {
+          "top": "Sage linen blazer",
+          "bottom": "linen trousers",
+          "footwear": "canvas sneakers",
+          "vibe": "Morning light in an art gallery."
+        },
+        {
+          "top": "stone polo dress",
+          "bottom": "N/A (one-piece dress)",
+          "footwear": "canvas sneakers",
+          "vibe": "Morning light in an art gallery."
+        },
+        {
+          "top": "rust raincoat",
+          "bottom": "dark jeans",
+          "footwear": "canvas sneakers",
+          "vibe": "Morning light in an art gallery."
+        },
+        {
+          "top": "black cardigan",
+          "bottom": "pleated skirt",
+          "footwear": "canvas sneakers",
+          "vibe": "Morning light in an art gallery."
+        },
+        {
+          "top": "ivory button-down shirt",
+          "bottom": "wide-leg trousers",
+          "footwear": "canvas sneakers",
+          "vibe": "Morning light in an art gallery."
+        }
+      ],
+      "lingerie": [
+        {
+          "bra": "Sage cotton sports bra",
+          "panties": "Sage cotton briefs"
+        },
+        {
+          "bra": "stone cotton sports bra",
+          "panties": "stone cotton briefs"
+        },
+        {
+          "bra": "rust cotton sports bra",
+          "panties": "rust cotton briefs"
+        },
+        {
+          "bra": "black cotton sports bra",
+          "panties": "black cotton briefs"
+        },
+        {
+          "bra": "ivory cotton sports bra",
+          "panties": "ivory cotton briefs"
+        }
+      ]
+    }
+  },
+  {
+    "wardrobe_profile": {
+      "outfits": [
+        {
+          "top": "Navy cable sweater",
+          "bottom": "cotton chinos",
+          "footwear": "deck shoes",
+          "vibe": "Breezy sunset at the marina."
+        },
+        {
+          "top": "white polo dress",
+          "bottom": "N/A (one-piece dress)",
+          "footwear": "deck shoes",
+          "vibe": "Breezy sunset at the marina."
+        },
+        {
+          "top": "coral raincoat",
+          "bottom": "dark jeans",
+          "footwear": "deck shoes",
+          "vibe": "Breezy sunset at the marina."
+        },
+        {
+          "top": "blue cardigan",
+          "bottom": "pleated skirt",
+          "footwear": "deck shoes",
+          "vibe": "Breezy sunset at the marina."
+        },
+        {
+          "top": "teal button-down shirt",
+          "bottom": "wide-leg trousers",
+          "footwear": "deck shoes",
+          "vibe": "Breezy sunset at the marina."
+        }
+      ],
+      "lingerie": [
+        {
+          "bra": "Navy cotton sports bra",
+          "panties": "Navy cotton briefs"
+        },
+        {
+          "bra": "white cotton sports bra",
+          "panties": "white cotton briefs"
+        },
+        {
+          "bra": "coral cotton sports bra",
+          "panties": "coral cotton briefs"
+        },
+        {
+          "bra": "blue cotton sports bra",
+          "panties": "blue cotton briefs"
+        },
+        {
+          "bra": "teal cotton sports bra",
+          "panties": "teal cotton briefs"
+        }
+      ]
+    }
+  }
+]

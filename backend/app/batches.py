@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from fastapi import HTTPException
 
-from . import cards, llm
+from . import cards, casting, llm
 from .config import LOCK, atomic
 
 
@@ -167,6 +167,7 @@ def hydrate(ws, batch, grades=None):
         exists = _exists(ws, item)
         runs = grades[item["name"]] if exists else []
         newest = runs[0] if runs else {}
+        assets = casting.manifest(ws, ws.cfg, item["name"]) if exists else {}
         item.update(
             exists=exists,
             deleted=bool(item.get("deleted") or (_saved(item) and not exists)),
@@ -177,6 +178,8 @@ def hydrate(ws, batch, grades=None):
             latest_scores=newest.get("scores"),
             latest_run_id=newest.get("id"),
             grade_count=len(runs),
+            face_count=len(assets.get("faces", [])),
+            outfit_preview_count=len(assets.get("outfits", [])),
         )
     return batch
 

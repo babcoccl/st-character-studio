@@ -13,7 +13,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import batches, cards, comfy, datasets, draft, llm, concepts, tweaks
+from . import (
+    batches,
+    cards,
+    casting,
+    comfy,
+    datasets,
+    draft,
+    llm,
+    concepts,
+    tweaks,
+    wardrobe,
+)
 from .config import LOCK, ROOT, Workspace, Settings, atomic, DEFAULTS
 from .services.llm_provider import smoke_test
 
@@ -124,7 +135,20 @@ def create_app(workspace=None):
             for k in Settings.model_fields
             if k.endswith(("_dir", "_path"))
         }
+        paths["wardrobe_catalog_path"] = cfg.wardrobe_catalog_path.is_file()
         return dict(mock=ws.mock, comfy=status, providers=providers, paths=paths)
+
+    @app.get("/api/wardrobe-catalog")
+    def collections(category: str = "", q: str = ""):
+        return wardrobe.list_collections(ws.cfg, category=category, query=q)
+
+    @app.get("/api/wardrobe-catalog/{collection_id}")
+    def collection(collection_id: int):
+        return wardrobe.get_collection(ws.cfg, collection_id)
+
+    @app.post("/api/characters/{key}/wardrobe/apply-catalog")
+    def assign_wardrobe(key: str, selection: wardrobe.Selection):
+        return wardrobe.apply_catalog(ws.cfg, key, selection)
 
     @app.get("/api/characters")
     async def roster():
@@ -217,6 +241,7 @@ def create_app(workspace=None):
             avatar_path.unlink(missing_ok=True)
             tweaks.snapshot(ws, key).unlink(missing_ok=True)
             preview_path(key).unlink(missing_ok=True)
+            casting.clear(ws, cfg, key)
             batches.mark_deleted(ws, key)
         return dict(deleted=key)
 
@@ -240,7 +265,7 @@ def create_app(workspace=None):
                 ws.data / "portraits", cards.safe(key) + ".png"
             ).read_bytes()
         )
-        cards.sync(ws.cfg, key, raw)
+        casting.set_avatar(ws, ws.cfg, key, raw)
 
     async def render_portrait(card, seed):
         return await comfy.render(
@@ -311,9 +336,60 @@ def create_app(workspace=None):
     def apply_portrait(key: str, version: str | None = None):
         with LOCK:
             path = checked_preview(key, version)
-            cards.sync(ws.cfg, key, path.read_bytes())
+            casting.set_avatar(ws, ws.cfg, key, path.read_bytes())
             path.unlink()
         return dict(applied=key)
+
+    @app.get("/api/characters/{key}/casting")
+    def casting_gallery(key: str):
+        return casting.gallery(ws, key)
+
+    @app.get("/api/characters/{key}/casting/image/{filename}")
+    def casting_image(key: str, filename: str, thumb: bool = False):
+        with LOCK:
+            cfg = ws.cfg
+            cards.read(cfg, key)
+            path = datasets.picture(casting.folder(ws, cfg, key), filename)
+            return Response(
+                datasets.image_bytes(path, thumb),
+                media_type="image/png",
+                headers={"Cache-Control": "no-store"},
+            )
+
+    @app.post("/api/characters/{key}/casting/faces")
+    async def roll_faces(key: str, request: casting.Faces = casting.Faces()):
+        cfg = ws.cfg
+        cards.read(cfg, key)
+        return start(
+            "casting:" + cards.slug(key),
+            request.count,
+            lambda job: casting.generate_faces(ws, cfg, key, request, job),
+        )
+
+    @app.post("/api/characters/{key}/casting/faces/{face_id}/select")
+    def select_face(key: str, face_id: str):
+        with LOCK:
+            casting.select_face(ws, ws.cfg, key, face_id)
+            return casting.gallery(ws, key)
+
+    @app.delete("/api/characters/{key}/casting/faces/{face_id}")
+    def remove_face(key: str, face_id: str):
+        casting.delete_face(ws, key, face_id)
+        return dict(deleted=face_id)
+
+    @app.post("/api/characters/{key}/casting/outfits")
+    async def render_looks(key: str, request: casting.Looks = casting.Looks()):
+        cfg = ws.cfg
+        ids = casting.indices(ws, cfg, key, request)
+        return start(
+            "casting:" + cards.slug(key),
+            len(ids),
+            lambda job: casting.generate_outfit_previews(ws, cfg, key, ids, job),
+        )
+
+    @app.post("/api/characters/{key}/casting/outfits/{outfit_id}/promote-stage1")
+    def promote(key: str, outfit_id: str):
+        return casting.promote_to_stage1(ws, key, outfit_id)
 
     @app.get("/api/characters/{key}/lint")
     def lint(key: str):

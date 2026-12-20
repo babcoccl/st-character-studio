@@ -15,6 +15,10 @@ export type BatchItem = {
   latest_overall: number | null;
   latest_run_id: string | null;
   grade_count: number;
+  face_count?: number;
+  outfit_preview_count?: number;
+  requested_looks?: number;
+  wardrobe_collection?: { id: number; name: string; category: string };
 };
 
 export function status(item: BatchItem) {

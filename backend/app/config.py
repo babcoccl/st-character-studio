@@ -135,10 +135,17 @@ class Routing(BaseModel):
     auto_fallback_on_error: bool = True
 
 
+def catalog_path(cards_dir):
+    return cards_dir / "wardrobe_catalog" / "wardrobe_catalog.json"
+
+
 class Settings(BaseModel):
     cards_dir: Path = Path(DEFAULTS["CARDS_DIR"])
     st_chars_dir: Path = Path(DEFAULTS["ST_CHARS_DIR"])
     lora_datasets_dir: Path = Path(DEFAULTS["LORA_DATASETS_DIR"])
+    wardrobe_catalog_path: Path = Field(
+        default_factory=lambda data: catalog_path(data["cards_dir"])
+    )
     preferences_path: Path = Path(DEFAULTS["PREFERENCES_PATH"])
     tier_deck_path: Path = Path(DEFAULTS["TIER_DECK_PATH"])
     comfy_url: str = Field(default=DEFAULTS["COMFY_URL"], pattern=r"^https?://")
@@ -219,6 +226,7 @@ class Workspace:
             self.cfg.cards_dir = self.data / "cards"
             self.cfg.st_chars_dir = self.data / "avatars"
             self.cfg.lora_datasets_dir = self.data / "datasets"
+            self.cfg.wardrobe_catalog_path = FIXTURES / "wardrobe_catalog.json"
             self.cfg.preferences_path = FIXTURES / "preferences.json"
             self.cfg.tier_deck_path = FIXTURES / "tier_actions.json"
 
@@ -236,6 +244,8 @@ class Workspace:
                 for name in Settings.model_fields:
                     if isinstance(getattr(self.cfg, name), Path):
                         setattr(cfg, name, getattr(self.cfg, name))
+            elif cfg.wardrobe_catalog_path == catalog_path(self.cfg.cards_dir):
+                cfg.wardrobe_catalog_path = catalog_path(cfg.cards_dir)
             previous = {p.id: p for p in self.cfg.llm_providers}
             for profile in cfg.llm_providers:
                 old = previous.get(profile.id)
