@@ -1,39 +1,54 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   ListFilter,
   Search,
+  Trash2,
   Trophy,
   UserRound,
 } from "lucide-react";
-import { Context, enc, title } from "./ui";
-import { keys, Trend } from "./Evaluation";
-import { HistoryRun, SortKey, sortRuns } from "./graderHistory";
-import { CleanupDialog } from "./GraderDialogs";
+import { Context, api, enc, notify, title } from "./ui";
+import { keys, scripts, Trend } from "./Evaluation";
+import { HistoryRun, SortKey, runDate, sortRuns } from "./graderHistory";
+import { CleanupDialog, RestoreDialog } from "./GraderDialogs";
+import { UndoRestore } from "./RunHistory";
 
-export function runDate(created: string) {
-  return new Date(created).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+function Scores({ run, summary }: { run: HistoryRun; summary?: boolean }) {
+  return (
+    <>
+      <td colSpan={summary ? 1 : 2}>
+        <div className="row">
+          <b className="gold">{run.overall.toFixed(1)}</b>
+          {run.trend != null && <Trend change={run.trend} />}
+        </div>
+      </td>
+      {summary && <td>{run.best.toFixed(1)}</td>}
+      {keys.map((k) => (
+        <td key={k}>{run.scores[k].toFixed(1)}</td>
+      ))}
+    </>
+  );
 }
 
 export default function Leaderboard({
   ctx,
   histories,
   primary,
+  secondary,
   inspect,
-  refresh,
+  compare,
+  busy,
 }: {
   ctx: Context;
   histories: Map<string, HistoryRun[]>;
   primary?: HistoryRun;
+  secondary?: HistoryRun;
   inspect: (id: string) => void;
-  refresh: () => Promise<void>;
+  compare: (run: HistoryRun) => void;
+  busy: boolean;
 }) {
   const [grouped, setGrouped] = useState(true),
     [query, search] = useState(""),
@@ -41,7 +56,10 @@ export default function Leaderboard({
     [character, filter] = useState(""),
     [sort, setSort] = useState<SortKey>("overall"),
     [desc, reverse] = useState(true),
+    [expanded, setExpanded] = useState(new Set<string>()),
     [selected, check] = useState<string[]>([]),
+    [restore, setRestore] = useState<HistoryRun>(),
+    [deleting, setDeleting] = useState(false),
     [cleanup, showCleanup] = useState(false);
   const names = [...histories.keys()].sort((a, b) => a.localeCompare(b));
   const visible = names.filter(
@@ -77,7 +95,104 @@ export default function Leaderboard({
     setGrouped(byCharacter);
     setSort(byCharacter ? "overall" : "created");
     reverse(true);
-    check([]);
+    if (selected.length) filter("");
+  }
+  const allExpanded =
+    rows.length > 0 && rows.every((r) => expanded.has(r.character));
+  function toggle(targets: HistoryRun[], open: boolean) {
+    const next = new Set(expanded);
+    for (const { character } of targets) {
+      if (open) next.add(character);
+      else next.delete(character);
+    }
+    setExpanded(next);
+  }
+  async function remove(run: HistoryRun) {
+    if (
+      !confirm(
+        `Delete ${run.character} Run #${run.number} from ${runDate(run.created)} and its snapshot? This is permanent.`,
+      )
+    )
+      return;
+    setDeleting(true);
+    try {
+      await api("grader/runs/" + enc(run.id), "DELETE");
+      check((ids) => ids.filter((id) => id !== run.id));
+      await ctx.refreshRoster();
+      notify("Run deleted");
+    } finally {
+      setDeleting(false);
+    }
+  }
+  function checkbox(run: HistoryRun) {
+    return (
+      <td onClick={(e) => e.stopPropagation()}>
+        <input
+          type="checkbox"
+          aria-label={`Select ${run.character} run ${run.number}`}
+          checked={selected.includes(run.id)}
+          onChange={(e) =>
+            check(
+              e.target.checked
+                ? [...selected, run.id]
+                : selected.filter((id) => id !== run.id),
+            )
+          }
+        />
+      </td>
+    );
+  }
+  function historyRow(item: HistoryRun) {
+    const isA = primary?.id === item.id;
+    const isB = secondary?.id === item.id;
+    return (
+      <tr
+        key={item.id}
+        className={
+          "history-row" + (isA ? " primary-run" : isB ? " baseline-run" : "")
+        }
+      >
+        {checkbox(item)}
+        <RunMeta run={item} />
+        <Scores run={item} />
+        <td colSpan={2}>
+          <div className="row run-actions">
+            <button aria-pressed={isA} onClick={() => inspect(item.id)}>
+              Inspect{isA && " · A"}
+            </button>
+            <button
+              aria-pressed={isB}
+              disabled={isA || (!primary && item.count === 1)}
+              onClick={() => compare(item)}
+            >
+              Compare{isB && " · B"}
+            </button>
+            <button
+              title={
+                !item.has_snapshot
+                  ? "Snapshot not captured for legacy run"
+                  : !item.exists
+                    ? "Character deleted"
+                    : undefined
+              }
+              disabled={!item.has_snapshot || !item.exists || busy || deleting}
+              onClick={() => setRestore(item)}
+            >
+              Diff &amp; Restore
+            </button>
+            <button
+              className="icon"
+              title="Delete"
+              aria-label={`Delete ${item.character} run ${item.number}`}
+              disabled={busy || deleting}
+              onClick={() => remove(item)}
+            >
+              <Trash2 />
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
   }
   const Direction = desc ? ArrowDown : ArrowUp;
   const headers: Partial<Record<SortKey, string>> = {
@@ -103,7 +218,7 @@ export default function Leaderboard({
             All Runs
           </button>
         </div>
-        <button onClick={() => showCleanup(true)}>
+        <button disabled={deleting} onClick={() => showCleanup(true)}>
           <ListFilter /> Clean up runs{" "}
           {selected.length > 0 && `(${selected.length})`}
         </button>
@@ -121,7 +236,14 @@ export default function Leaderboard({
             }}
           />
         </div>
-        {!grouped && (
+        {grouped ? (
+          <button
+            disabled={!rows.length}
+            onClick={() => toggle(rows, !allExpanded)}
+          >
+            {allExpanded ? "Collapse all" : "Expand all"}
+          </button>
+        ) : (
           <select
             aria-label="Character filter"
             value={activeFilter}
@@ -172,10 +294,12 @@ export default function Leaderboard({
         </div>
       </div>
       <div className="table">
-        <table>
+        <table className={grouped ? "grouped" : undefined}>
           <thead>
             <tr>
-              {!grouped && (
+              {grouped ? (
+                <th aria-label="History" />
+              ) : (
                 <th>
                   <input
                     type="checkbox"
@@ -217,76 +341,90 @@ export default function Leaderboard({
           </thead>
           <tbody>
             {sortRuns(rows, sort, desc).map((run) => {
-              const avatar = ctx.people.find(
-                (p) => p.name === run.character,
-              )?.avatar;
+              const person = ctx.people.find((p) => p.name === run.character);
               const active = grouped
                 ? primary?.character === run.character
                 : primary?.id === run.id;
+              const open = grouped && expanded.has(run.character);
               return (
-                <tr
-                  key={run.id}
-                  className={active ? "selected" : ""}
-                  onClick={() => inspect(run.id)}
-                >
-                  {!grouped && (
-                    <td onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${run.character} run ${run.number}`}
-                        checked={selected.includes(run.id)}
-                        onChange={(e) =>
-                          check(
-                            e.target.checked
-                              ? [...selected, run.id]
-                              : selected.filter((id) => id !== run.id),
-                          )
-                        }
-                      />
+                <Fragment key={grouped ? run.character : run.id}>
+                  <tr
+                    className={active ? "selected" : ""}
+                    onClick={() => inspect(run.id)}
+                  >
+                    {grouped ? (
+                      <td>
+                        <button
+                          className="icon expand-run"
+                          aria-label={`${open ? "Collapse" : "Expand"} ${run.character} history`}
+                          aria-expanded={open}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggle([run], !open);
+                          }}
+                        >
+                          {open ? <ChevronDown /> : <ChevronRight />}
+                        </button>
+                      </td>
+                    ) : (
+                      checkbox(run)
+                    )}
+                    <td>
+                      <button className="run-name" title={run.character}>
+                        {person?.avatar ? (
+                          <img
+                            loading="lazy"
+                            alt=""
+                            src={`/api/characters/${enc(run.character)}/avatar?thumb=true&v=${ctx.version}`}
+                          />
+                        ) : (
+                          <UserRound />
+                        )}
+                        <span>{run.character}</span>
+                        {!run.exists && (
+                          <small className="badge">Deleted</small>
+                        )}
+                      </button>
                     </td>
-                  )}
-                  <td>
-                    <button className="run-name" title={run.character}>
-                      {avatar ? (
-                        <img
-                          loading="lazy"
-                          alt=""
-                          src={`/api/characters/${enc(run.character)}/avatar?thumb=true&v=${ctx.version}`}
+                    {grouped ? (
+                      <>
+                        <Scores run={run} summary />
+                        <td>
+                          <button
+                            className="badge run-count"
+                            aria-expanded={open}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggle([run], !open);
+                            }}
+                          >
+                            {run.count} {run.count === 1 ? "run" : "runs"}
+                          </button>
+                        </td>
+                        <td>{runDate(run.created)}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td>{runDate(run.created)}</td>
+                        {keys.map((k) => (
+                          <td key={k}>{run.scores[k].toFixed(1)}</td>
+                        ))}
+                        <td className="gold">{run.overall.toFixed(1)}</td>
+                      </>
+                    )}
+                  </tr>
+                  {open && person?.can_undo_restore && (
+                    <tr className="history-row">
+                      <td colSpan={columns.length + 1}>
+                        <UndoRestore
+                          name={run.character}
+                          refresh={ctx.refreshRoster}
                         />
-                      ) : (
-                        <UserRound />
-                      )}
-                      <span>{run.character}</span>
-                      {!run.exists && <small className="badge">Deleted</small>}
-                    </button>
-                  </td>
-                  {grouped ? (
-                    <>
-                      <td>
-                        <div className="row">
-                          <b className="gold">{run.overall.toFixed(1)}</b>
-                          {run.trend != null && <Trend change={run.trend} />}
-                        </div>
                       </td>
-                      <td>{run.best.toFixed(1)}</td>
-                    </>
-                  ) : (
-                    <td>{runDate(run.created)}</td>
+                    </tr>
                   )}
-                  {keys.map((k) => (
-                    <td key={k}>{run.scores[k].toFixed(1)}</td>
-                  ))}
-                  {grouped ? (
-                    <>
-                      <td>
-                        {run.count} {run.count === 1 ? "run" : "runs"}
-                      </td>
-                      <td>{runDate(run.created)}</td>
-                    </>
-                  ) : (
-                    <td className="gold">{run.overall.toFixed(1)}</td>
-                  )}
-                </tr>
+                  {open && histories.get(run.character)!.map(historyRow)}
+                </Fragment>
               );
             })}
           </tbody>
@@ -299,6 +437,13 @@ export default function Leaderboard({
           </p>
         )}
       </div>
+      {restore && (
+        <RestoreDialog
+          run={restore}
+          close={() => setRestore(undefined)}
+          refresh={ctx.refreshRoster}
+        />
+      )}
       {cleanup && (
         <CleanupDialog
           selected={selected}
@@ -306,10 +451,28 @@ export default function Leaderboard({
           close={() => showCleanup(false)}
           refresh={async () => {
             check([]);
-            await refresh();
+            await ctx.refreshRoster();
           }}
         />
       )}
     </section>
+  );
+}
+
+function RunMeta({ run }: { run: HistoryRun }) {
+  const preset = Object.keys(scripts).find(
+    (key) => scripts[key] === run.persona,
+  );
+  return (
+    <td className="run-meta" title={preset || run.persona || "Custom"}>
+      <div className="row">
+        <b>Run #{run.number}</b>
+        <span className="muted">
+          {run.turns_count}t · {title(run.relationship_mode)}
+        </span>
+        {run.has_snapshot && <span className="badge">Snapshot</span>}
+      </div>
+      <small>{runDate(run.created)}</small>
+    </td>
   );
 }
