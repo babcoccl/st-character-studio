@@ -40,6 +40,37 @@
   top: 14px;
   max-height: calc(100dvh - 160px);
 }
+.grader .job-controls > .primary {
+  flex: 1;
+}
+.grader .batch-banner {
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.grader .batch-banner.error {
+  background: #3a1d22;
+  border: 1px solid #7f313c;
+  color: #f8c7cd;
+}
+.grader .batch-banner.warn {
+  background: #362a19;
+  border: 1px solid #7c5c27;
+  color: #f5dbb0;
+}
+.grader .batch-banner ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  word-break: break-word;
+}
 .scenario-body {
   overflow-y: auto;
   gap: 10px;

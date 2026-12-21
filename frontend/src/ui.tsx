@@ -1,4 +1,4 @@
-import { useState, useEffect, ReactNode } from "react";
+import { useState, useEffect, useRef, ReactNode } from "react";
 import { X, Plus, Trash2, Copy, ArrowUp, ArrowDown } from "lucide-react";
 export type Row = Record<string, any>;
 export type Person = {
@@ -82,21 +82,51 @@ export function useLoad<T>(path: string, version = 0) {
 }
 export function useJob() {
   const [job, set] = useState<Row>();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const busy = !!job && ["pending", "running"].includes(job.status);
-  async function start(path: string, body: Row) {
+  async function poll(job_id: string, onUpdate?: (j: Row) => void) {
+    while (mounted.current) {
+      const result = await api("jobs/" + job_id);
+      if (!mounted.current) return undefined;
+      set(result);
+      onUpdate?.(result);
+      if (result.status === "completed") return result.result;
+      if (result.status === "failed") throw new Error(result.error);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return undefined;
+  }
+  async function start(
+    path: string,
+    body: Row,
+    onUpdate?: (j: Row) => void,
+  ) {
     set({ status: "pending", current: 0, total: 1, logs: [] });
     try {
       const { job_id } = await api(path, "POST", body);
-      while (true) {
-        const result = await api("jobs/" + job_id);
-        set(result);
-        if (result.status === "completed") return result.result;
-        if (result.status === "failed") throw new Error(result.error);
-        await new Promise((r) => setTimeout(r, 500));
-      }
+      return await poll(job_id, onUpdate);
     } catch (error) {
-      set(undefined);
+      if (mounted.current) set(undefined);
       throw error;
+    }
+  }
+  async function attach(job_id: string, onUpdate?: (j: Row) => void) {
+    try {
+      return await poll(job_id, onUpdate);
+    } catch (error) {
+      if (mounted.current) set(undefined);
+      throw error;
+    }
+  }
+  async function cancel() {
+    if (job?.job_id && busy) {
+      await api("jobs/" + job.job_id + "/cancel", "POST");
     }
   }
   const progress = job && (
@@ -107,7 +137,7 @@ export function useJob() {
       <progress value={job.current} max={job.total} />
     </div>
   );
-  return { busy, start, progress };
+  return { busy, job, start, attach, cancel, progress };
 }
 export function Field({
   label,

@@ -103,6 +103,15 @@ def create_app(workspace=None):
         task.add_done_callback(tasks.discard)
         return dict(job_id=uid)
 
+    @app.get("/api/jobs")
+    def list_jobs(resource: str | None = None):
+        items = [
+            j
+            for j in reversed(list(jobs.values()))
+            if not resource or j["resource"] == resource
+        ]
+        return items[:20]
+
     @app.get("/api/jobs/{uid}")
     def job(uid: str):
         if uid not in jobs:
@@ -524,10 +533,31 @@ def create_app(workspace=None):
         cfg = ws.cfg
 
         async def run(job):
-            return [
-                await llm.grade(ws, cfg, key, scenario, job)
-                for key in scenario.characters
-            ]
+            completed: list[str] = []
+            errors: list[dict[str, str]] = []
+            job["completed_ids"] = completed
+            job["errors"] = errors
+            for idx, key in enumerate(scenario.characters):
+                if job.get("cancel"):
+                    job["logs"].append("Batch cancelled")
+                    break
+                target_after = (idx + 1) * scenario.turns
+                try:
+                    uid = await llm.grade(ws, cfg, key, scenario, job)
+                    completed.append(uid)
+                except Exception as exc:
+                    reason = str(exc)[:300] or type(exc).__name__
+                    errors.append(dict(character=key, error=reason))
+                    job["logs"].append(f"{key} · failed: {reason}")
+                    job["current"] = target_after
+            if not completed and errors:
+                summary = "; ".join(
+                    f"{e['character']}: {e['error']}" for e in errors[:3]
+                )
+                if len(errors) > 3:
+                    summary += f" (+{len(errors) - 3} more)"
+                raise RuntimeError(summary)
+            return completed
 
         return start("grader", scenario.turns * len(scenario.characters), run)
 

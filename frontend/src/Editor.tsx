@@ -25,6 +25,8 @@ import {
   X,
   ScanFace,
   Filter,
+  Trash2,
+  CheckSquare,
 } from "lucide-react";
 import {
   api,
@@ -70,7 +72,72 @@ function Roster({ ctx }: { ctx: Context }) {
   const [search, setSearch] = useState(""),
     [tag, setTag] = useState("");
   const [open, setOpen] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const tags = [...new Set(ctx.people.flatMap((p) => p.tags))];
+  const filtered = ctx.people.filter(
+    (p) =>
+      (p.name + " " + p.tags.join(" "))
+        .toLowerCase()
+        .includes(search.toLowerCase()) &&
+      (!tag || p.tags.includes(tag)),
+  );
+  const selected = picked.filter((name) =>
+    ctx.people.some((p) => p.name === name),
+  );
+  const allFilteredPicked =
+    filtered.length > 0 && filtered.every((p) => selected.includes(p.name));
+
+  function togglePick(name: string) {
+    setPicked((prev) =>
+      prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name],
+    );
+  }
+  function toggleAllFiltered() {
+    if (allFilteredPicked) {
+      const drop = new Set(filtered.map((p) => p.name));
+      setPicked((prev) => prev.filter((n) => !drop.has(n)));
+    } else {
+      setPicked((prev) => [
+        ...new Set([...prev, ...filtered.map((p) => p.name)]),
+      ]);
+    }
+  }
+  async function deleteSelected() {
+    if (!selected.length) return;
+    if (
+      !confirm(
+        `Permanently delete ${selected.length} character${selected.length === 1 ? "" : "s"}? This removes their JSON cards, synced SillyTavern PNGs, and casting galleries.`,
+      )
+    )
+      return;
+    setDeleting(true);
+    let deleted = 0;
+    const failed: string[] = [];
+    try {
+      for (const name of selected) {
+        try {
+          await api("characters/" + enc(name), "DELETE");
+          deleted += 1;
+        } catch (err: any) {
+          failed.push(`${name} (${err?.message || "error"})`);
+        }
+      }
+      if (selected.includes(ctx.name)) ctx.dirty(false);
+      setPicked([]);
+      setSelecting(false);
+      await ctx.refreshRoster();
+      notify(
+        failed.length
+          ? `Deleted ${deleted} · failed: ${failed.slice(0, 3).join(", ")}`
+          : `Deleted ${deleted} character${deleted === 1 ? "" : "s"}`,
+        failed.length > 0,
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
   async function sync() {
     const result = await api("characters/sync-all", "POST");
     notify(
@@ -86,14 +153,62 @@ function Roster({ ctx }: { ctx: Context }) {
         <h3>
           Characters <small>{ctx.people.length}</small>
         </h3>
-        <button
-          className="icon"
-          title="Create blank card"
-          onClick={() => create(ctx)}
-        >
-          <Plus />
-        </button>
+        <div className="row">
+          <button
+            className={"icon" + (selecting ? " chosen" : "")}
+            title={selecting ? "Exit bulk delete" : "Select characters to delete"}
+            disabled={!ctx.people.length || deleting}
+            onClick={() => {
+              setSelecting((s) => !s);
+              setPicked([]);
+            }}
+          >
+            <CheckSquare />
+          </button>
+          <button
+            className="icon"
+            title="Create blank card"
+            onClick={() => create(ctx)}
+          >
+            <Plus />
+          </button>
+        </div>
       </div>
+      {selecting && (
+        <div className="stack roster-bulk">
+          <div className="between">
+            <button
+              className="flat"
+              disabled={!filtered.length || deleting}
+              onClick={toggleAllFiltered}
+            >
+              {allFilteredPicked
+                ? "Clear visible"
+                : `Select visible (${filtered.length})`}
+            </button>
+            <button
+              className="flat"
+              disabled={deleting}
+              onClick={() => {
+                setSelecting(false);
+                setPicked([]);
+              }}
+            >
+              Done
+            </button>
+          </div>
+          <button
+            className="danger"
+            disabled={!selected.length || deleting}
+            onClick={deleteSelected}
+          >
+            <Trash2 />
+            {deleting
+              ? "Deleting…"
+              : `Delete selected (${selected.length})`}
+          </button>
+        </div>
+      )}
       <div className="search">
         <Search />
         <input
@@ -118,20 +233,35 @@ function Roster({ ctx }: { ctx: Context }) {
         </select>
       )}
       <div className="people">
-        {ctx.people
-          .filter(
-            (p) =>
-              (p.name + " " + p.tags.join(" "))
-                .toLowerCase()
-                .includes(search.toLowerCase()) &&
-              (!tag || p.tags.includes(tag)),
-          )
-          .map((p) => (
+        {filtered.map((p) => {
+          const checked = selected.includes(p.name);
+          return (
             <button
-              className={"person " + (ctx.name === p.name ? "chosen" : "")}
-              onClick={() => ctx.select(p.name)}
+              className={
+                "person " +
+                (selecting
+                  ? checked
+                    ? "chosen"
+                    : ""
+                  : ctx.name === p.name
+                    ? "chosen"
+                    : "")
+              }
+              onClick={() =>
+                selecting ? togglePick(p.name) : ctx.select(p.name)
+              }
               key={p.name}
             >
+              {selecting && (
+                <input
+                  type="checkbox"
+                  className="person-check"
+                  aria-label={`Select ${p.name}`}
+                  checked={checked}
+                  readOnly
+                  tabIndex={-1}
+                />
+              )}
               {p.avatar ? (
                 <img
                   src={
@@ -148,9 +278,7 @@ function Roster({ ctx }: { ctx: Context }) {
                 <div className="between">
                   <strong>{p.name}</strong>
                   {p.score != null && (
-                    <small className="gold">
-                      {p.score}/100
-                    </small>
+                    <small className="gold">{p.score}/100</small>
                   )}
                 </div>
                 <span className="tags">
@@ -161,7 +289,8 @@ function Roster({ ctx }: { ctx: Context }) {
                 <Badge level={p.lora} />
               </div>
             </button>
-          ))}
+          );
+        })}
       </div>
       <div className="stack sidefoot">
         <button onClick={() => create(ctx)}>
@@ -189,16 +318,26 @@ async function create(ctx: Context, duplicate = "") {
   ctx.select(name);
 }
 export default function Editor({ ctx }: { ctx: Context }) {
+  return (
+    <div className="workspace">
+      <Roster ctx={ctx} />
+      <CharacterSheet key={ctx.name} ctx={ctx} />
+    </div>
+  );
+}
+function CharacterSheet({ ctx }: { ctx: Context }) {
   const [card, set] = useState<Row>(),
     [tab, choose] = useState(0),
     [issues, warn] = useState<string[]>([]),
     [raw, setRaw] = useState(false),
     [refining, refine] = useState(false),
-    [modified, mark] = useState(false);
+    [modified, mark] = useState(false),
+    [deleting, setDeleting] = useState(false);
   const path = "characters/" + enc(ctx.name);
   useEffect(() => {
     if (ctx.name) api(path).then(set);
-  }, [path]);
+    else set(undefined);
+  }, [path, ctx.name]);
   useEffect(() => {
     if (!card) return;
     let current = true;
@@ -220,13 +359,10 @@ export default function Editor({ ctx }: { ctx: Context }) {
   }, [card]);
   if (!card)
     return (
-      <div className="workspace">
-        <Roster ctx={ctx} />
-        <div className="empty">
-          {ctx.name
-            ? "Loading…"
-            : "Create a character or configure the cards folder in Settings."}
-        </div>
+      <div className="empty">
+        {ctx.name
+          ? "Loading…"
+          : "Create a character or configure the cards folder in Settings."}
       </div>
     );
   const d = card.data,
@@ -272,10 +408,27 @@ export default function Editor({ ctx }: { ctx: Context }) {
     await ctx.refreshRoster();
     notify(sync ? "Card saved and PNG synced" : "Card saved");
   }
+  async function remove() {
+    if (
+      !confirm(
+        `Permanently delete ${v.full_name || ctx.name}? This removes the JSON card, synced SillyTavern PNG, and casting gallery.`,
+      )
+    )
+      return;
+    setDeleting(true);
+    try {
+      const target = ctx.name;
+      await api("characters/" + enc(target), "DELETE");
+      ctx.dirty(false);
+      mark(false);
+      await ctx.refreshRoster();
+      notify(`Deleted ${target}`);
+    } finally {
+      setDeleting(false);
+    }
+  }
   return (
-    <div className="workspace">
-      <Roster ctx={ctx} />
-      <main className="editor">
+    <main className="editor">
         <div className="scroll">
           <div className="sheet">
             <div className="between heading">
@@ -301,6 +454,14 @@ export default function Editor({ ctx }: { ctx: Context }) {
                 <button onClick={() => setRaw(true)}>
                   <Braces />
                   Raw JSON
+                </button>
+                <button
+                  className="danger"
+                  disabled={deleting}
+                  onClick={remove}
+                >
+                  <Trash2 />
+                  Delete
                 </button>
               </div>
             </div>
@@ -626,6 +787,5 @@ export default function Editor({ ctx }: { ctx: Context }) {
           </div>
         )}
       </main>
-    </div>
   );
 }

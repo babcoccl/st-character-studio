@@ -51,17 +51,31 @@ function App() {
     [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<Row>();
   const rosterRequest = useRef(0);
+  const prevPeople = useRef<Person[]>([]);
   const refreshRoster = useCallback(async () => {
     const request = ++rosterRequest.current;
     const rows = await api<Person[]>("characters");
     if (request !== rosterRequest.current) return;
+    const oldList = prevPeople.current;
+    prevPeople.current = rows;
     setPeople(rows);
     setVersion(Date.now());
-    setName((old) =>
-      rows.some((x) => x.name === old)
-        ? old
-        : rows.find((x) => x.name === "Elena")?.name || rows[0]?.name || "",
-    );
+    setName((old) => {
+      if (old && rows.some((x) => x.name === old)) return old;
+      if (old && oldList.length) {
+        const idx = oldList.findIndex((x) => x.name === old);
+        if (idx !== -1) {
+          const remaining = new Set(rows.map((x) => x.name));
+          for (let i = idx + 1; i < oldList.length; i++) {
+            if (remaining.has(oldList[i].name)) return oldList[i].name;
+          }
+          for (let i = idx - 1; i >= 0; i--) {
+            if (remaining.has(oldList[i].name)) return oldList[i].name;
+          }
+        }
+      }
+      return rows.find((x) => x.name === "Elena")?.name || rows[0]?.name || "";
+    });
   }, []);
   async function refresh() {
     const [c, h] = await Promise.all([
@@ -197,7 +211,12 @@ function App() {
         </div>
       </header>
       {ctx ? (
-        <View key={page + ":" + (page === 3 ? drafterMode : name)} ctx={ctx} />
+        <View
+          key={
+            page + ":" + (page === 3 ? drafterMode : page === 0 ? "editor" : name)
+          }
+          ctx={ctx}
+        />
       ) : (
         <p className="empty">Connecting to studio…</p>
       )}

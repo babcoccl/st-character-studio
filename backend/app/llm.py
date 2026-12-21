@@ -326,6 +326,55 @@ def start_relationship(ws, cfg, key, scenario, profile, lifetime):
     return dict(campaign=campaign, scene=scene)
 
 
+def _clamp_int(value, low, high, default=0):
+    if isinstance(value, bool):
+        return default
+    try:
+        num = round(float(value))
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, int(num)))
+
+
+def _normalize_classification(raw, profile):
+    if not isinstance(raw, dict):
+        return raw
+    valid_tags = set(bond.INTERACTION_TAGS)
+    valid_prefs = {p["id"] for p in profile.get("preferences", []) if "id" in p}
+    valid_limits = {l["id"] for l in profile.get("limits", []) if "id" in l}
+
+    def clean_ids(values, allowed, limit=None):
+        if not isinstance(values, list):
+            return []
+        seen = []
+        for item in values:
+            if isinstance(item, str) and item in allowed and item not in seen:
+                seen.append(item)
+                if limit and len(seen) >= limit:
+                    break
+        return seen
+
+    shift = raw.get("dynamic_shift")
+    shift = shift if isinstance(shift, dict) else {}
+    memory_worthy = bool(raw.get("memory_worthy", False))
+    summary = raw.get("memory_summary", "")
+    summary = summary.strip()[:240] if isinstance(summary, str) else ""
+    return dict(
+        tags=clean_ids(raw.get("tags"), valid_tags, limit=4),
+        hit_preference_ids=clean_ids(raw.get("hit_preference_ids"), valid_prefs),
+        hit_limit_ids=clean_ids(raw.get("hit_limit_ids"), valid_limits),
+        effort=_clamp_int(raw.get("effort"), 0, 100, 50),
+        personalization=_clamp_int(raw.get("personalization"), 0, 100, 50),
+        dynamic_shift=dict(
+            assertiveness=_clamp_int(shift.get("assertiveness"), -100, 100, 0),
+            playfulness=_clamp_int(shift.get("playfulness"), -100, 100, 0),
+            tempo=_clamp_int(shift.get("tempo"), -100, 100, 0),
+        ),
+        memory_worthy=memory_worthy,
+        memory_summary=summary if memory_worthy else "",
+    )
+
+
 async def classify(ws, cfg, profile, history, index):
     if ws.mock:
         # Mirrors the scripted letter investigation below.
@@ -355,21 +404,37 @@ async def classify(ws, cfg, profile, history, index):
         )
     contract = bond.Classification.model_json_schema()
     contract["properties"]["tags"]["items"]["enum"] = bond.INTERACTION_TAGS
+    for field in ("tags", "hit_preference_ids", "hit_limit_ids"):
+        contract["properties"][field]["maxItems"] = 4
     payload = dict(
         conversation=history[-5:],
         preferences=[(p["id"], p["label"]) for p in profile["preferences"]],
         limits=[(p["id"], p["label"]) for p in profile["limits"]],
     )
     system = (
-        "Classify only the final user move in this fictional scene. Use distinct matching tags "
-        "and only supplied IDs. Estimate effort and personalization from 0 to 100 and small "
-        "signed shifts in conversation style. For significant events include a short, SFW "
-        "memory sentence. Never assign relationship scores."
+        "Classify only the final user move in this fictional scene. Pick at most 4 distinct "
+        "matching tags and only supplied IDs. Estimate effort and personalization from 0 to 100 "
+        "and small signed shifts in conversation style. For significant events include a short, "
+        "SFW memory sentence. Never assign relationship scores."
     )
 
     async def execute(provider):
-        raw = await llm_provider.complete_json(provider, system, json.dumps(payload), contract)
-        return bond.Classification.model_validate(raw).model_dump()
+        if provider.provider_type == "cli_command":
+            raw = await llm_provider.complete_json(
+                provider, system, json.dumps(payload), contract
+            )
+            return bond.Classification.model_validate(raw).model_dump()
+        last_error = None
+        for _ in range(2):
+            try:
+                raw = await llm_provider.complete_json(
+                    provider, system, json.dumps(payload), contract
+                )
+                normalized = _normalize_classification(raw, profile)
+                return bond.Classification.model_validate(normalized).model_dump()
+            except (llm_provider.ProviderError, ValueError) as exc:
+                last_error = exc
+        raise last_error
 
     result, _ = await llm_provider.routed(cfg, cfg.routing.grader_provider_id, execute)
     return result

@@ -217,7 +217,12 @@ class Settings(BaseModel):
 class Workspace:
     def __init__(self, data=None, mock=None):
         self.mock = DEFAULTS["MOCK_EXTERNAL"] == "1" if mock is None else mock
-        self.data = Path(data or DEFAULTS["STUDIO_DATA_DIR"]).resolve()
+        raw_data = Path(data or DEFAULTS["STUDIO_DATA_DIR"])
+        self.data = (
+            raw_data.resolve()
+            if data is not None or raw_data.is_absolute()
+            else (ROOT / raw_data).resolve()
+        )
         if self.mock:
             self.data /= "mock"
         self.file = (

@@ -252,6 +252,23 @@ input:not([type="range"], [type="checkbox"], [type="file"]) {
   border-color: #916735;
   color: #fff;
 }
+.person-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+.roster-bulk {
+  padding: 8px;
+  border-radius: 9px;
+  background: #1a1b20;
+  border: 1px solid var(--line);
+  gap: 6px;
+}
+.roster-bulk button {
+  padding: 6px 8px;
+  font-size: 12px;
+}
 .person img,
 .person > svg {
   width: 51px;

@@ -410,3 +410,102 @@ def test_batch_hydration_after_pruning(studio):
         result["latest_overall"] == item["overall"]
         and result["latest_scores"] == item["scores"]
     )
+
+
+def test_normalize_classification_deduplicates_and_clamps():
+    from app import bond_engine
+
+    profile = dict(
+        preferences=[{"id": "pref_tea", "label": "Tea"}],
+        limits=[{"id": "lim_public", "label": "Public"}],
+    )
+    raw = {
+        "tags": [
+            "teamwork",
+            "teamwork",
+            "made_up_tag",
+            "active_listening",
+            "thoughtful_question",
+            "spontaneous_idea",
+            "remembered_detail",
+        ],
+        "hit_preference_ids": ["pref_tea", "pref_tea", "unknown_pref"],
+        "hit_limit_ids": ["lim_public", "bad_limit", "lim_public"],
+        "effort": 112.6,
+        "personalization": -5.2,
+        "dynamic_shift": {"assertiveness": 3.4, "playfulness": -150, "tempo": "2"},
+        "memory_worthy": False,
+        "memory_summary": "Should be cleared",
+    }
+    normalized = llm._normalize_classification(raw, profile)
+    validated = bond_engine.Classification.model_validate(normalized).model_dump()
+    assert validated["tags"] == [
+        "teamwork",
+        "active_listening",
+        "thoughtful_question",
+        "spontaneous_idea",
+    ]
+    assert validated["hit_preference_ids"] == ["pref_tea"]
+    assert validated["hit_limit_ids"] == ["lim_public"]
+    assert (validated["effort"], validated["personalization"]) == (100, 0)
+    assert validated["dynamic_shift"] == dict(
+        assertiveness=3, playfulness=-100, tempo=2
+    )
+    assert validated["memory_summary"] == ""
+
+
+def test_batch_grade_isolates_character_errors_and_lists_jobs(studio, monkeypatch):
+    import time
+
+    ws, client = studio
+    real_grade = llm.grade
+
+    async def fail_first(ws_arg, cfg, key, scenario, job):
+        if key == "Elena":
+            raise ValueError("Simulated classifier failure")
+        return await real_grade(ws_arg, cfg, key, scenario, job)
+
+    monkeypatch.setattr(llm, "grade", fail_first)
+    job_id = client.post(
+        "/api/grader/run",
+        json=dict(
+            characters=["Elena", "Julian"],
+            persona="Witty",
+            turns=2,
+            relationship="fresh",
+        ),
+    ).json()["job_id"]
+    for _ in range(100):
+        state = client.get(f"/api/jobs/{job_id}").json()
+        if state["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.02)
+    assert state["status"] == "completed"
+    assert len(state["result"]) == 1
+    assert state["completed_ids"] == state["result"]
+    assert state["errors"] == [
+        {"character": "Elena", "error": "Simulated classifier failure"}
+    ]
+    assert state["current"] == state["total"]
+    listed = client.get("/api/jobs", params={"resource": "grader"}).json()
+    assert listed and listed[0]["job_id"] == job_id
+    runs = client.get(RUNS).json()
+    assert len(runs) == 1 and runs[0]["character"] == "Julian"
+
+    # When every character in the batch fails, the job itself fails cleanly.
+    job_id_fail = client.post(
+        "/api/grader/run",
+        json=dict(
+            characters=["Elena"],
+            persona="Witty",
+            turns=2,
+            relationship="fresh",
+        ),
+    ).json()["job_id"]
+    for _ in range(100):
+        failed = client.get(f"/api/jobs/{job_id_fail}").json()
+        if failed["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.02)
+    assert failed["status"] == "failed"
+    assert "Elena: Simulated classifier failure" in failed["error"]

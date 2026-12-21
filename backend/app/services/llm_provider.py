@@ -225,8 +225,11 @@ async def complete_json(
     json_schema: dict,
     *,
     capture=None,
-    temperature=0.75,
+    temperature: float | None = None,
 ) -> dict:
+    if temperature is None:
+        props = json_schema.get("properties") if isinstance(json_schema, dict) else None
+        temperature = 0.1 if isinstance(props, dict) and "dynamic_shift" in props else 0.75
     if provider.provider_type == "cli_command":
         prompt = (
             f"System:\n{system_prompt}\n\nUser:\n{user_prompt}\n\n"

@@ -1,16 +1,57 @@
-import { useMemo, useState } from "react";
-import { Play, SlidersHorizontal, ArrowLeft, Info, Search } from "lucide-react";
-import { Context, Row, enc, title, useJob, useLoad } from "./ui";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Play,
+  SlidersHorizontal,
+  ArrowLeft,
+  Info,
+  Search,
+  Square,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { Context, Row, api, enc, notify, title, useJob, useLoad } from "./ui";
 import { scripts, keys, RUBRIC } from "./Evaluation";
 import { defaultComparison, groupRuns, HistoryRun, Run } from "./graderHistory";
 import Leaderboard from "./Leaderboard";
 import { RunEvaluation, UndoRestore } from "./RunHistory";
 import "./grader.css";
 
+type BatchBanner = {
+  kind: "error" | "warn";
+  title: string;
+  details: string[];
+};
+
+function bannerFromJob(j?: Row): BatchBanner | undefined {
+  if (!j) return undefined;
+  const errs: { character: string; error: string }[] = j.errors ?? [];
+  const done: string[] = j.completed_ids ?? j.result ?? [];
+  if (j.status === "failed") {
+    return {
+      kind: "error",
+      title: `Grading failed${done.length ? ` (${done.length} saved)` : ""}`,
+      details: errs.length
+        ? errs.map((e) => `${e.character}: ${e.error}`)
+        : [j.error || "Unknown error"],
+    };
+  }
+  if (j.status === "completed" && errs.length > 0) {
+    return {
+      kind: "warn",
+      title: `Graded ${done.length} · ${errs.length} failed`,
+      details: errs.map((e) => `${e.character}: ${e.error}`),
+    };
+  }
+  return undefined;
+}
+
 export default function Grader({ ctx }: { ctx: Context }) {
   const [primaryId, setPrimary] = useState(ctx.initialRunId || "");
   const [comparisonId, setComparison] = useState<string>();
-  const { busy, start, progress } = useJob();
+  const [banner, setBanner] = useState<BatchBanner>();
+  const { busy, start, attach, cancel, progress } = useJob();
+  const seenCompleted = useRef(0);
+  const lastJob = useRef<Row>();
   const reports = useLoad<Run[]>("grader/runs", ctx.version);
   const histories = useMemo(() => groupRuns(reports ?? []), [reports]);
   const runs = [...histories.values()].flat();
@@ -19,6 +60,54 @@ export default function Grader({ ctx }: { ctx: Context }) {
     primary &&
     (runs.find((r) => r.id === comparisonId && r.id !== primary.id) ??
       defaultComparison(histories.get(primary.character)!, primary));
+
+  function onJobUpdate(j: Row) {
+    lastJob.current = j;
+    const count = j.completed_ids?.length ?? 0;
+    if (count > seenCompleted.current) {
+      seenCompleted.current = count;
+      ctx.refreshRoster();
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    api<Row[]>("jobs?resource=grader")
+      .then(async (list) => {
+        if (!active || !list.length) return;
+        const latest = list[0];
+        if (["pending", "running"].includes(latest.status)) {
+          seenCompleted.current = latest.completed_ids?.length ?? 0;
+          lastJob.current = latest;
+          try {
+            const ids = await attach(latest.job_id, onJobUpdate);
+            if (!active) return;
+            await ctx.refreshRoster();
+            if (ids?.length) setPrimary(ids[0]);
+            const next = bannerFromJob(lastJob.current);
+            if (next) setBanner(next);
+          } catch (err: any) {
+            if (!active) return;
+            await ctx.refreshRoster();
+            setBanner(
+              bannerFromJob(lastJob.current) ?? {
+                kind: "error",
+                title: "Grading failed",
+                details: [err?.message || String(err)],
+              },
+            );
+          }
+        } else {
+          const past = bannerFromJob(latest);
+          if (past) setBanner(past);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function inspect(id: string) {
     if (primaryId === id) return;
     setPrimary(id);
@@ -35,10 +124,36 @@ export default function Grader({ ctx }: { ctx: Context }) {
     setComparison(item.id);
   }
   async function run(scenario: Row, baseline?: string) {
-    const ids = await start("grader/run", scenario);
-    await ctx.refreshRoster();
-    setPrimary(ids[0]);
-    setComparison(baseline);
+    setBanner(undefined);
+    seenCompleted.current = 0;
+    lastJob.current = undefined;
+    try {
+      const ids = await start("grader/run", scenario, onJobUpdate);
+      await ctx.refreshRoster();
+      if (ids?.length) {
+        setPrimary(ids[0]);
+        setComparison(baseline);
+      }
+      const next = bannerFromJob(lastJob.current);
+      if (next) {
+        setBanner(next);
+      } else if (ids?.length) {
+        notify(
+          ids.length > 1
+            ? `Graded ${ids.length} characters`
+            : "Playtest complete",
+        );
+      }
+    } catch (err: any) {
+      await ctx.refreshRoster();
+      setBanner(
+        bannerFromJob(lastJob.current) ?? {
+          kind: "error",
+          title: "Grading failed",
+          details: [err?.message || String(err)],
+        },
+      );
+    }
   }
   return (
     <div className="scroll">
@@ -104,7 +219,10 @@ export default function Grader({ ctx }: { ctx: Context }) {
             ctx={ctx}
             run={run}
             busy={busy}
+            cancel={cancel}
             progress={progress}
+            banner={banner}
+            dismissBanner={() => setBanner(undefined)}
             inspecting={primary?.character}
           />
           <div className="stack">
@@ -141,13 +259,19 @@ function Scenario({
   inspecting,
   run,
   busy,
+  cancel,
   progress,
+  banner,
+  dismissBanner,
 }: {
   ctx: Context;
   inspecting?: string;
   run: (scenario: Row) => Promise<void>;
   busy: boolean;
+  cancel: () => Promise<void>;
   progress: React.ReactNode;
+  banner?: BatchBanner;
+  dismissBanner: () => void;
 }) {
   const [names, pick] = useState(ctx.name ? [ctx.name] : []),
     [greeting, choose] = useState(0),
@@ -287,29 +411,65 @@ function Scenario({
             <UndoRestore name={names[0]} refresh={ctx.refreshRoster} />
           )}
       </div>
-      <button
-        className="primary"
-        disabled={
-          busy || !names.length || !persona.trim() || turns < 1 || turns > 32
-        }
-        onClick={() =>
-          run({
-            characters: names,
-            persona,
-            turns,
-            greeting:
-              greeting <= (card?.data.alternate_greetings.length ?? 0)
-                ? greeting
-                : 0,
-            relationship,
-            public_scene: publicScene,
-          })
-        }
-      >
-        <Play />
-        {names.length > 1 ? "Batch grade" : "Run playtest"}
-      </button>
+      <div className="row job-controls">
+        <button
+          className="primary"
+          disabled={
+            busy || !names.length || !persona.trim() || turns < 1 || turns > 32
+          }
+          onClick={() =>
+            run({
+              characters: names,
+              persona,
+              turns,
+              greeting:
+                greeting <= (card?.data.alternate_greetings.length ?? 0)
+                  ? greeting
+                  : 0,
+              relationship,
+              public_scene: publicScene,
+            })
+          }
+        >
+          <Play />
+          {names.length > 1 ? "Batch grade" : "Run playtest"}
+        </button>
+        {busy && (
+          <button
+            className="danger"
+            title="Stop after current character"
+            onClick={() => cancel()}
+          >
+            <Square size={13} /> Stop
+          </button>
+        )}
+      </div>
       {progress}
+      {banner && (
+        <div
+          className={"batch-banner " + banner.kind}
+          role="alert"
+        >
+          <div className="between">
+            <span className="row">
+              <TriangleAlert size={14} />
+              <b>{banner.title}</b>
+            </span>
+            <button
+              className="icon"
+              aria-label="Dismiss status"
+              onClick={dismissBanner}
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <ul>
+            {banner.details.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }
