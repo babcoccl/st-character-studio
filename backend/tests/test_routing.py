@@ -164,6 +164,11 @@ def test_eye_ban_with_hair_dye_twist(studio):
     assert response.is_success, response.text
     assert all(twist in pitch["pitch"] for pitch in response.json()["concepts"])
 
+    rules["custom_twist"] = "Chestnut brown hair frames her emerald green eyes."
+    assert client.post(url, json=rules).is_success
+    rules["custom_twist"] = "Chestnut brown hair frames her chestnut brown eyes."
+    assert client.post(url, json=rules).status_code == 422
+
     rules["custom_twist"] = twist + " and her eyes are Chestnut brown."
     response = client.post(url, json=rules)
     assert response.status_code == 422

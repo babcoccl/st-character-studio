@@ -508,23 +508,30 @@ def constraint_context(ws, request):
     )
 
 
-COLOR_SUBJECTS = {
-    "eye_color": re.compile(r"\b(?:eyes?|eyed|iris|irises)\b"),
-    "hair_color": re.compile(r"\b(?:hair|haired|locks|tresses|curls|braids)\b"),
-}
+COLOR_SUBJECT = re.compile(
+    r"\b(?:(?P<eye_color>eyes?|eyed|iris|irises)|"
+    r"(?P<hair_color>hair|haired|locks|tresses|curls|braids))\b"
+)
 
 
-def scoped_prose(text, key, required):
-    if key in COLOR_SUBJECTS:
-        # Check the clauses describing this trait, regardless of where the
-        # color occurs relative to its subject. Global bans use the full text.
-        clauses = re.split(r"[,.;!?\n]|\b(?:and|but|with|while)\b", text)
-        subject = COLOR_SUBJECTS[key]
-        return "\n".join(clause for clause in clauses if subject.search(clause))
-    for other, value in required.items():
-        if other != key:
-            text = text.replace(value.casefold(), " ")
-    return text
+def excluded_color(text, key, terms):
+    for clause in re.split(r"[,.;!?\n]|\b(?:and|but|with|while)\b", text):
+        subjects = list(COLOR_SUBJECT.finditer(clause))
+        if not subjects:
+            continue
+        # One clause can describe both traits. Bind each occurrence separately
+        # so "brown hair frames brown eyes" still catches the second brown.
+        for term in terms:
+            for color in re.finditer(re.escape(term.casefold()), clause):
+                nearest = min(
+                    subjects,
+                    key=lambda subject: max(
+                        subject.start() - color.end(), color.start() - subject.end()
+                    ),
+                )
+                if nearest.lastgroup == key:
+                    return term
+    return None
 
 
 def excluded_term(result, constraints):
@@ -558,7 +565,15 @@ def excluded_term(result, constraints):
         for key, terms in bans["exclude"].items():
             if field in fields and key not in fields[field]:
                 continue
-            scoped = text if field in fields else scoped_prose(text, key, required)
+            scoped = text
+            if field not in fields:
+                if key in COLOR_SUBJECT.groupindex:
+                    if color := excluded_color(text, key, terms):
+                        return color
+                    continue
+                for other, value in required.items():
+                    if other != key:
+                        scoped = scoped.replace(value.casefold(), " ")
             for term in terms:
                 if term.casefold() in scoped:
                     return term
