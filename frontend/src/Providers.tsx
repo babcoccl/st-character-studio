@@ -13,14 +13,7 @@ import {
 } from "lucide-react";
 import { api, enc, Input, Row, Provider, notify, useLoad, Strings } from "./ui";
 
-export const dimensions: Record<string, string> = {
-  genre_setting: "Genre / setting",
-  age_bracket: "Age bracket",
-  visual_palette: "Visual palette",
-  occupation_context: "Occupation / context",
-  core_motivation: "Core motivation",
-  personality_contrast: "Personality contrast",
-};
+import { groups, dimensions } from "./traits";
 const routes: Record<string, string> = {
   drafter_pass_1_3_provider_id: "Creative passes (1–3)",
   drafter_pass_4_provider_id: "Deep refinement (4)",
@@ -407,15 +400,19 @@ function ProviderForm({
 export function PoolEditor() {
   const pools = useLoad<Record<string, string[]>>("drafter/concept-pools");
   const [editing, set] = useState<Record<string, string[]>>();
-  const [key, select] = useState("genre_setting");
+  const [key, select] = useState("hair_color");
   async function save() {
     if (
       !editing ||
-      Object.values(editing).some(
-        (pool) => !pool.length || pool.some((item) => !item.trim()),
+      Object.entries(editing).some(
+        ([field, pool]) =>
+          (!pool.length && field !== "distinguishing_features") ||
+          pool.some((item) => !item.trim()),
       )
     )
-      throw Error("Every pool needs entries with text.");
+      throw Error(
+        "Fill in each entry. Only the optional features pool can be empty.",
+      );
     const result = await api<Record<string, string[]>>(
       "drafter/concept-pools",
       "PUT",
@@ -429,7 +426,7 @@ export function PoolEditor() {
     <section className="panel between">
       <h3>
         <Dices />
-        Concept dice pools
+        Concept pools
       </h3>
       <button disabled={!pools} onClick={() => set(structuredClone(pools))}>
         Edit pools
@@ -447,22 +444,39 @@ export function PoolEditor() {
                 <X />
               </button>
             </div>
-            <select
-              aria-label="Pool"
-              value={key}
-              onChange={(e) => select(e.target.value)}
-            >
-              {Object.entries(dimensions).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <Strings
-              values={editing[key]}
-              label={dimensions[key]}
-              change={() => set({ ...editing })}
-            />
+            <div className="pool-editor">
+              <div className="stack">
+                {groups.map((group) => (
+                  <div key={group.pools}>
+                    <h3>{group.pools}</h3>
+                    {Object.entries(group.fields).map(([k, label]) => (
+                      <button
+                        className={k === key ? "chosen" : "flat"}
+                        key={k}
+                        aria-pressed={k === key}
+                        onClick={() => select(k)}
+                      >
+                        {label}
+                        <small>{editing[k].length}</small>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+              <div className="pool-values">
+                {key === "distinguishing_features" && (
+                  <small>
+                    Leave this pool empty to skip features on random rolls.
+                  </small>
+                )}
+                <Strings
+                  key={key}
+                  values={editing[key]}
+                  label={dimensions[key]}
+                  change={() => set({ ...editing })}
+                />
+              </div>
+            </div>
             <button className="primary" onClick={save}>
               Save pools
             </button>

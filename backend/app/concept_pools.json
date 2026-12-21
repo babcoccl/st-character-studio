@@ -1,4 +1,28 @@
 {
+  "ethnicity_heritage": [
+    "Caucasian American", "Mediterranean", "Latina", "East Asian", "South Asian",
+    "Mixed heritage", "Scandinavian", "Eastern European", "Black / Afro-Caribbean", "Middle Eastern"
+  ],
+  "hair_color": [
+    "Raven black", "Chestnut brown", "Auburn", "Copper red", "Honey blonde",
+    "Platinum blonde", "Espresso brown", "Caramel balayage"
+  ],
+  "hair_style": [
+    "Long loose waves", "Sleek straight mid-back", "Shoulder-length lob",
+    "Voluminous curls", "High messy bun", "Textured bob", "Braided half-up"
+  ],
+  "eye_color": [
+    "Emerald green", "Amber-hazel", "Deep brown", "Ice blue", "Warm gray", "Dark espresso", "Hazel-green"
+  ],
+  "body_type": [
+    "Slender athletic", "Curvy hourglass", "Tall and statuesque", "Petite and toned", "Soft curvy", "Fit dancer build"
+  ],
+  "style_vibe": [
+    "Gallery chic", "Coastal resort", "Tailored executive", "Off-duty athleisure", "Vintage casual", "Minimalist eveningwear"
+  ],
+  "distinguishing_features": [
+    "Light freckles", "Dimples", "Glasses", "Minimalist tattoos", "Beauty mark", "Pierced ears", "Natural glowing skin"
+  ],
   "genre_setting": [
     "Contemporary city loft",
     "Coastal villa and marina",

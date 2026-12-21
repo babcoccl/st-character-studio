@@ -480,7 +480,14 @@ def lint(cfg, card, known=None):
     warnings = []
     d = card["data"]
     text = visual(card)["core_visual"]
-    if not re.search(
+    seeds = d["extensions"].get("concept_seeds")
+    heritage = seeds.get("ethnicity_heritage") if isinstance(seeds, dict) else None
+    anchored = (
+        isinstance(heritage, str)
+        and heritage.strip()
+        and heritage.casefold() in text.casefold()
+    )
+    if not anchored and not re.search(
         r"American|European|Asian|African|Latina|Korean|British|French|Indian|Arab|Japanese|Chinese|Italian|heritage|ethnicity|descent",
         text,
         re.I,
