@@ -514,24 +514,22 @@ COLOR_SUBJECT = re.compile(
 )
 
 
-def excluded_color(text, key, terms):
-    for clause in re.split(r"[,.;!?\n]|\b(?:and|but|with|while)\b", text):
+def color_phrases(text, key):
+    # A modifier belongs to the noun it precedes, even if it is long or
+    # hyphenated ("hair framing blue almond-shaped eyes"). Keep trailing
+    # predicates such as "eyes are blue" with the final noun in each clause.
+    clauses = re.split(
+        r"[,.;!?\n]|\b(?:and|but|with|while|above|below|beneath|under|behind|over)\b",
+        text,
+    )
+    for clause in clauses:
         subjects = list(COLOR_SUBJECT.finditer(clause))
-        if not subjects:
-            continue
-        # One clause can describe both traits. Bind each occurrence separately
-        # so "brown hair frames brown eyes" still catches the second brown.
-        for term in terms:
-            for color in re.finditer(re.escape(term.casefold()), clause):
-                nearest = min(
-                    subjects,
-                    key=lambda subject: max(
-                        subject.start() - color.end(), color.start() - subject.end()
-                    ),
-                )
-                if nearest.lastgroup == key:
-                    return term
-    return None
+        start = 0
+        for index, subject in enumerate(subjects):
+            end = subject.end() if index + 1 < len(subjects) else len(clause)
+            if subject.lastgroup == key:
+                yield clause[start:end]
+            start = end
 
 
 def excluded_term(result, constraints):
@@ -566,11 +564,9 @@ def excluded_term(result, constraints):
             if field in fields and key not in fields[field]:
                 continue
             scoped = text
-            if field not in fields:
-                if key in COLOR_SUBJECT.groupindex:
-                    if color := excluded_color(text, key, terms):
-                        return color
-                    continue
+            if field not in fields and key in COLOR_SUBJECT.groupindex:
+                scoped = "\n".join(color_phrases(text, key))
+            elif field not in fields:
                 for other, value in required.items():
                     if other != key:
                         scoped = scoped.replace(value.casefold(), " ")

@@ -149,6 +149,14 @@ def test_scoped_eye_ban_allows_required_blue_hair(studio):
     )
     assert draft.excluded_term("Deep brown eyes, auburn hair", reverse) is None
     assert draft.excluded_term("Deep brown eyes, deep brown hair", reverse) == "brown"
+    assert (
+        draft.excluded_term("Her eyes follow a strand of brown curly hair", reverse)
+        == "brown"
+    )
+    assert (
+        draft.excluded_term("Her eyes are deep brown beneath auburn hair", reverse)
+        is None
+    )
 
 
 def test_eye_ban_with_hair_dye_twist(studio):
@@ -168,6 +176,13 @@ def test_eye_ban_with_hair_dye_twist(studio):
     assert client.post(url, json=rules).is_success
     rules["custom_twist"] = "Chestnut brown hair frames her chestnut brown eyes."
     assert client.post(url, json=rules).status_code == 422
+    for twist in (
+        "She brushes hair off brown-green eyes.",
+        "Her hair frames brown almond-shaped eyes.",
+    ):
+        response = client.post(url, json={**rules, "custom_twist": twist})
+        assert response.status_code == 422
+        assert "excluded trait: brown" in response.json()["detail"]
 
     rules["custom_twist"] = twist + " and her eyes are Chestnut brown."
     response = client.post(url, json=rules)
