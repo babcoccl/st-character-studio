@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   BookOpenCheck,
   Check,
-  Dices,
+  SlidersHorizontal,
   Layers,
   Settings2,
   Sparkles,
@@ -11,27 +11,18 @@ import {
 } from "lucide-react";
 import { Context, Provider, Row, api, notify, useLoad } from "./ui";
 import { Preset, presets as defaultPresets } from "./Refine";
-import { dimensions } from "./Providers";
+import { TraitConstraints } from "./TraitConstraints";
+import { conflicts, empty } from "./traits";
 import { scripts as personas } from "./Evaluation";
 import { Catalog, toggle } from "./WardrobeCatalog";
 import { Workbench } from "./Workbench";
-
-const placeholders: Record<string, string> = {
-  genre_setting: "e.g. contemporary loft, noir lounge…",
-  age_bracket: "e.g. 19–22, early 20s, mid-30s…",
-  visual_palette: "e.g. auburn, red, blonde…",
-  occupation_context: "e.g. tattoo apprentice, bartender…",
-  core_motivation: "e.g. thrill-seeker, quid pro quo…",
-  personality_contrast: "e.g. bratty teasing, cool poise…",
-};
 
 export function Batch({ ctx }: { ctx: Context }) {
   const pools = useLoad<Record<string, string[]>>("drafter/concept-pools");
   const loadedPresets = useLoad<Preset[]>("drafter/presets");
   const presets = loadedPresets || defaultPresets;
-  const [pins, setPins] = useState<Record<string, string[]>>({});
-  const [draftInputs, setDraftInputs] = useState<Record<string, string>>({});
-  const [twist, setTwist] = useState("");
+  const [rules, setRules] = useState(empty);
+  const errors = conflicts(rules, pools || {});
   const [count, setCount] = useState(3);
   const [pass13, setPass13] = useState(
     ctx.cfg.routing.drafter_pass_1_3_provider_id,
@@ -138,68 +129,12 @@ export function Batch({ ctx }: { ctx: Context }) {
     };
   }, [jobId, ctx.cfg.mock, refreshRoster]);
 
-  function addPinValues(dim: string, raw: string) {
-    const parts = raw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (!parts.length) return;
-    setPins((cur) => {
-      const existing = cur[dim] || [];
-      const next = [...existing];
-      for (const p of parts) {
-        if (!next.some((x) => x.toLowerCase() === p.toLowerCase())) {
-          next.push(p);
-        }
-      }
-      return { ...cur, [dim]: next };
-    });
-  }
-
-  function removePinValue(dim: string, value: string) {
-    setPins((cur) => {
-      const next = (cur[dim] || []).filter((v) => v !== value);
-      if (!next.length) {
-        const copy = { ...cur };
-        delete copy[dim];
-        return copy;
-      }
-      return { ...cur, [dim]: next };
-    });
-  }
-
-  const activePinCount = Object.values(pins).reduce(
-    (sum, list) => sum + list.length,
-    0,
-  );
-
   async function startBatch() {
-    // Commit any uncommitted text sitting in a pin input box before starting
-    const finalPins: Record<string, string[]> = {};
-    for (const dim of Object.keys(dimensions)) {
-      const list = [...(pins[dim] || [])];
-      const pending = (draftInputs[dim] || "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      for (const p of pending) {
-        if (!list.some((x) => x.toLowerCase() === p.toLowerCase())) {
-          list.push(p);
-        }
-      }
-      if (list.length) finalPins[dim] = list;
-    }
-    if (Object.values(draftInputs).some((v) => v.trim())) {
-      setPins(finalPins);
-      setDraftInputs({});
-    }
-
     setStarting(true);
     try {
       const { job_id } = await api("drafter/batch", "POST", {
         count,
-        pins: finalPins,
-        custom_twist: twist,
+        ...rules,
         preset_ids: selectedPresets,
         chip_mode: chipMode,
         custom_note: customNote,
@@ -324,6 +259,8 @@ export function Batch({ ctx }: { ctx: Context }) {
                 disabled={
                   busy ||
                   !loadedPresets ||
+                  !pools ||
+                  !!Object.keys(errors).length ||
                   (catalogMode && !catalog?.collections.length)
                 }
                 onClick={startBatch}
@@ -342,124 +279,17 @@ export function Batch({ ctx }: { ctx: Context }) {
       ) : (
         <div className="batch-setup">
           <section className="panel stack">
-            <div className="between">
-              <h3>
-                <Dices />
-                Batch trait constraints <small>(optional)</small>
-              </h3>
-              {activePinCount > 0 && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setPins({});
-                    setDraftInputs({});
-                  }}
-                >
-                  Clear all pins ({activePinCount})
-                </button>
-              )}
-            </div>
-            <small>
-              Leave a trait empty for a random roll. Pin one value for everyone
-              or enter several separated by commas to cycle through them evenly.
-            </small>
-            <fieldset disabled={busy} className="stack">
-              <div className="slots">
-                {Object.entries(dimensions).map(([dim, label]) => {
-                  const list = pins[dim] || [];
-                  const poolOptions = pools?.[dim] || [];
-                  const statusText =
-                    list.length === 0
-                      ? "Random per character"
-                      : list.length === 1
-                        ? "Pinned for all"
-                        : `Cycles ${list.length} choices`;
-                  return (
-                    <section
-                      key={dim}
-                      className={
-                        "subpanel stack " + (list.length ? "pinned" : "")
-                      }
-                    >
-                      <div className="between">
-                        <b>{label}</b>
-                        <small className={list.length ? "gold" : "muted"}>
-                          {statusText}
-                        </small>
-                      </div>
-                      <div className="chips">
-                        {list.map((val) => (
-                          <button
-                            key={val}
-                            type="button"
-                            title="Remove pin"
-                            onClick={() => removePinValue(dim, val)}
-                          >
-                            {val}
-                            <X size={12} />
-                          </button>
-                        ))}
-                        <input
-                          aria-label={label + " pins"}
-                          value={draftInputs[dim] || ""}
-                          placeholder={
-                            list.length ? "+ Add" : placeholders[dim]
-                          }
-                          onChange={(e) =>
-                            setDraftInputs((cur) => ({
-                              ...cur,
-                              [dim]: e.target.value,
-                            }))
-                          }
-                          onBlur={() => {
-                            if ((draftInputs[dim] || "").trim()) {
-                              addPinValues(dim, draftInputs[dim]);
-                              setDraftInputs((cur) => ({ ...cur, [dim]: "" }));
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              addPinValues(dim, draftInputs[dim] || "");
-                              setDraftInputs((cur) => ({ ...cur, [dim]: "" }));
-                            }
-                          }}
-                        />
-                      </div>
-                      {poolOptions.length > 0 && (
-                        <select
-                          aria-label={"Pick " + label + " from pool"}
-                          className="poolpick"
-                          value=""
-                          onChange={(e) => {
-                            if (e.target.value)
-                              addPinValues(dim, e.target.value);
-                          }}
-                        >
-                          <option value="">+ Pick from saved pool…</option>
-                          {poolOptions
-                            .filter((opt) => !list.includes(opt))
-                            .map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                        </select>
-                      )}
-                    </section>
-                  );
-                })}
-              </div>
-              <label>
-                Optional twist / guardrail (applies across batch)
-                <textarea
-                  rows={2}
-                  placeholder="Optional recurring theme, dynamic, or guardrail shared across every rolled character…"
-                  value={twist}
-                  onChange={(e) => setTwist(e.target.value)}
-                />
-              </label>
+            <h3>
+              <SlidersHorizontal />
+              Batch trait constraints
+            </h3>
+            <fieldset disabled={busy}>
+              <TraitConstraints
+                pools={pools || {}}
+                errors={errors}
+                rules={rules}
+                change={setRules}
+              />
             </fieldset>
           </section>
 

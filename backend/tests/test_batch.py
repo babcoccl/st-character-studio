@@ -1,4 +1,6 @@
+import json
 import time
+from collections import Counter
 
 import pytest
 from fastapi.testclient import TestClient
@@ -136,16 +138,153 @@ def test_batch_multi_value_pins_cycle(tmp_path):
         }
 
 
+def test_structured_batch_prompts_and_saved_cards(tmp_path, monkeypatch):
+    ws = Workspace(tmp_path, mock=True)
+    params = dict(
+        count=4,
+        run_portrait=False,
+        run_grader=False,
+        include=dict(
+            hair_color=["Copper red", "Auburn"],
+            body_type=["Fit dancer build"],
+            age_bracket=["22–25", "26–32"],
+        ),
+        exclude=dict(genre_setting=["frontier"], distinguishing_features=["tattoos"]),
+        global_exclude=["Glasses"],
+    )
+    prompts = []
+
+    async def complete(provider, system, user, schema):
+        context = json.loads(user)
+        if "constraints" not in context:
+            return draft.refinement_sample(draft.Draft(), context["previous"]["data"])
+        assert "MUST AVOID" in system
+        prompts.append(context["constraints"])
+        seeds = context["seeds"]
+        if not context["concept"]:
+            result = draft.concepts(context["avoid"], seeds)
+            for pitch in result["concepts"]:
+                pitch["pitch"] += " " + seeds["visual_palette"]
+            return result
+        return draft.sample(3 if context["previous"] else 2, context["concept"], seeds)
+
+    monkeypatch.setattr(llm_provider, "complete_json", complete)
+    with TestClient(create_app(ws)) as client:
+        ws.mock = False
+        started = client.post("/api/drafter/batch", json=params)
+        job = wait_job(client, started.json()["job_id"])
+        items = job["result"]["items"]
+        assert len(items) == 4 and all(i["status"] == "completed" for i in items), items
+        for key in ("hair_color", "age_bracket"):
+            counts = Counter(i["seeds"][key] for i in items)
+            assert counts == {v: 2 for v in params["include"][key]}
+        assert len(prompts) == 12
+        for index, item in enumerate(items):
+            seeds = item["seeds"]
+            for block in prompts[index * 3 : index * 3 + 3]:
+                assert (
+                    block["appearance_requirements"]["hair_color"]
+                    == seeds["hair_color"]
+                )
+                assert (
+                    block["identity_requirements"]["age_bracket"]
+                    == seeds["age_bracket"]
+                )
+                assert block["do_not_include"] == dict(
+                    exclude=params["exclude"], global_exclude=["Glasses"]
+                )
+            card = client.get("/api/characters/" + item["name"]).json()["data"]
+            ext = card["extensions"]
+            assert ext["concept_seeds"] == seeds
+            assert ext["constraints_summary"]["global_exclude"] == ["Glasses"]
+            assert seeds["hair_color"] in ext["visual_profile"]["hair"]
+            assert "Fit dancer build" in ext["visual_profile"]["body_signature"]
+            assert seeds["visual_palette"] in card["description"]
+
+
+def test_batch_skips_only_refinement_changes_with_excluded_terms(tmp_path, monkeypatch):
+    ws = Workspace(tmp_path, mock=True)
+    original = draft.refinement_sample
+
+    def refinement(request, data):
+        patch = original(request, data)
+        patch["description"] += " Wearing glasses."
+        patch["alternate_greetings"][1] = "The sci-fi frontier beckons."
+        patch["deep_lore"]["keys"].append("GLASSES")
+        patch["first_mes"] = "The harbor is quiet."
+        return patch
+
+    monkeypatch.setattr(draft, "refinement_sample", refinement)
+    with TestClient(create_app(ws)) as client:
+        response = client.post(
+            "/api/drafter/batch",
+            json=dict(
+                count=1,
+                run_portrait=False,
+                run_grader=False,
+                global_exclude=["Glasses"],
+                exclude={"genre_setting": ["Sci-fi frontier"]},
+            ),
+        )
+        job = wait_job(client, response.json()["job_id"])
+        item = job["result"]["items"][0]
+        assert item["status"] == "completed"
+        card = client.get("/api/characters/" + item["name"]).json()["data"]
+        assert card["first_mes"] == "The harbor is quiet."
+        assert "APPEARANCE" in card["description"]
+        assert "glasses" not in card["description"].casefold()
+        assert "glasses" not in json.dumps(card["character_book"]).casefold()
+        assert "frontier" not in str(card["alternate_greetings"]).casefold()
+
+
+def test_mock_exclusions_across_pitches_and_saved_batch_card(tmp_path):
+    ws = Workspace(tmp_path, mock=True)
+    rules = dict(global_exclude=["MaP", "unsigned letter"])
+    with TestClient(create_app(ws)) as client:
+        response = client.post("/api/drafter/step/1", json=rules)
+        assert response.is_success, response.text
+        pitches = response.json()["concepts"]
+        assert len(pitches) == 3
+        assert "map" not in str(pitches).casefold()
+        assert "unsigned letter" not in str(pitches).casefold()
+        response = client.post(
+            "/api/drafter/batch",
+            json=dict(count=1, run_portrait=False, run_grader=False, **rules),
+        )
+        job = wait_job(client, response.json()["job_id"])
+        item = job["result"]["items"][0]
+        assert item["status"] == "completed", job
+        data = client.get("/api/characters/" + item["name"]).json()["data"]
+        data["extensions"].pop("constraints_summary")
+        assert "map" not in json.dumps(data).casefold()
+        assert "scroll" in data["first_mes"]
+
+
+def test_reject_missing_traits_and_excluded_openings():
+    constraints = dict(
+        appearance_requirements={"hair_color": "Auburn"},
+        do_not_include=dict(exclude={}, global_exclude=["glasses"]),
+    )
+    with pytest.raises(llm_provider.ProviderError, match="hair_color"):
+        draft.validate_constraints(1, draft.concepts([]), constraints)
+    with pytest.raises(llm_provider.ProviderError, match="glasses"):
+        draft.validate_constraints(
+            3, {"alternate_greetings": ["Glasses on the table."]}, constraints
+        )
+
+
 def test_craft_metrics_no_false_positives():
     good_turns = [
         dict(
             user="Yes, please.",
-            reply="*She laughs softly in the warm glow of the lamp, tracing the rim of her glass.* " + "word " * 240,
+            reply="*She laughs softly in the warm glow of the lamp, tracing the rim of her glass.* "
+            + "word " * 240,
             words=255,
         ),
         dict(
             user="Right here.",
-            reply="*She steps closer into the cool night air, smiling right as the music fades.* " + "word " * 310,
+            reply="*She steps closer into the cool night air, smiling right as the music fades.* "
+            + "word " * 310,
             words=325,
         ),
     ]

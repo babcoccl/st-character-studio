@@ -1,6 +1,7 @@
 import asyncio
 import json
 import random
+import re
 import time
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -14,11 +15,33 @@ from .config import LOCK, atomic, local_prompts
 from .services import llm_provider
 
 
-class Draft(BaseModel):
+class TraitRequest(concept_pools.Constraints):
+    locked: dict[str, str] = {}
+    pins: dict[str, list[str]] = {}
+    custom_twist: str = ""
+
+    def roll_request(self):
+        # New includes supersede multi-value pins, which supersede old locks.
+        merged = {key: [value] for key, value in self.locked.items()}
+        for key, values in self.pins.items():
+            if cleaned := [v.strip() for v in values if v.strip()]:
+                merged[key] = cleaned
+        return concept_pools.Roll(
+            include={
+                key: values
+                for key, values in merged.items()
+                if key in concept_pools.Pools.model_fields and values[0].strip()
+            }
+            | self.include,
+            exclude=self.exclude,
+            global_exclude=self.global_exclude,
+        )
+
+
+class Draft(TraitRequest):
     brief: str = ""
     seeds: dict[str, str] = {}
     pinned_dimensions: list[str] = []
-    custom_twist: str = ""
     provider_id: str | None = None
     generate_tier_actions: bool = True
     generate_wardrobe_and_arc: bool = True
@@ -32,8 +55,34 @@ class Draft(BaseModel):
     card: dict = {}
 
 
-def concepts(existing):
-    used = {v.lower() for c in existing for v in c.values()}
+def mock_prop(exclusions):
+    for prop in ("map", "scroll", "poster", "sketch", "blueprint"):
+        if not concept_pools.banned(prop, exclusions):
+            return prop
+    raise ValueError("Global exclusions leave no available mock story prop.")
+
+
+def concepts(existing, seeds=None, exclusions=()):
+    seeds = seeds or {}
+    used = {c["name"].casefold() for c in existing}
+    required = {
+        "hair": ", ".join(
+            filter(None, (seeds.get("hair_color"), seeds.get("hair_style")))
+        ),
+        "eyes": seeds.get("eye_color"),
+        "archetype": seeds.get("occupation_context"),
+    }
+    hooks = (
+        "searching for a lost city",
+        "following an unsigned letter",
+        f"guarding a borrowed {mock_prop(exclusions)}",
+        "investigating a vanished train",
+        "seeking a missing heir",
+        "tracking a mysterious signal",
+    )
+    hooks = [hook for hook in hooks if not concept_pools.banned(hook, exclusions)]
+    if len(hooks) < 3:
+        raise ValueError("Global exclusions leave fewer than three mock story hooks.")
     options = []
     for name, hair, eyes, role in [
         ("Mira Vale", "silver", "violet", "Cartographer"),
@@ -43,20 +92,27 @@ def concepts(existing):
         ("Ari West", "auburn", "green", "Architect"),
         ("Zoe Quinn", "sandy", "gold", "Botanist"),
     ]:
-        if not used.intersection({name.lower(), hair, eyes, role.lower()}):
-            options.append(
-                dict(
-                    name=name,
-                    hair=hair,
-                    eyes=eyes,
-                    archetype=role,
-                    pitch=f"A {role.lower()} looking for a lost city.",
-                )
-            )
-    return dict(concepts=options[:3])
+        traits = dict(hair=hair, eyes=eyes, archetype=role)
+        if any(
+            not required[key] and c[key].casefold() == value.casefold()
+            for key, value in traits.items()
+            for c in existing
+        ):
+            continue
+        base = name
+        suffix = 2
+        while name.casefold() in used:
+            name = f"{base} {suffix}"
+            suffix += 1
+        traits.update({k: v for k, v in required.items() if v})
+        pitch = f"A {traits['archetype'].lower()} {hooks[len(options)]}."
+        options.append(dict(name=name, pitch=pitch, **traits))
+        if len(options) == 3:
+            break
+    return dict(concepts=options)
 
 
-def starter_relationship():
+def starter_relationship(prop="map"):
     return cards.RelationshipProfile(
         temperament=dict(sensitivity=10, forgiveness=25, patience=15, openness=30),
         preferences=[
@@ -93,9 +149,9 @@ def starter_relationship():
         ],
         special_actions=[
             dict(
-                id="share_map",
-                label="Shares a hidden map",
-                prompt_beat="Unfold the hidden map for {{user}}.",
+                id=f"share_{prop}",
+                label=f"Shares a hidden {prop}",
+                prompt_beat=f"Unfold the hidden {prop} for {{{{user}}}}.",
                 requires=dict(min_tier=2, trust=12, comfort=10, playfulness=0),
             ),
             dict(
@@ -125,7 +181,9 @@ def starter_relationship():
     ).model_dump()
 
 
-def sample(step, c):
+def sample(step, c, seeds=None, prop="map"):
+    seeds = seeds or {}
+    look = concept_pools.palette(seeds)
     name = cards.safe(c["name"])
     ext = cards.blank(name)["data"]["extensions"]
     if step == 2:
@@ -140,6 +198,9 @@ def sample(step, c):
             trait_overrides=[dict(find="cloak", replace="coat")],
             lora_training_outfits=["Navy coat with boots", "Linen shirt and jeans"],
         )
+        if look:
+            v["core_visual"] = f"Adult, {seeds.get('age_bracket', 'Any adult')}. {look}"
+            v["body_signature"] = seeds.get("body_type", v["body_signature"])
         pace = ext["escalation_profile"]
         pace.update(
             archetype=c["archetype"],
@@ -155,20 +216,21 @@ def sample(step, c):
         return dict(
             visual_profile=v,
             escalation_profile=pace,
-            relationship_profile=starter_relationship(),
+            relationship_profile=starter_relationship(prop),
         )
     return dict(
-        description=f"{name} is a determined {c['archetype'].lower()}. {c['pitch']}",
+        description=f"{name} is a determined {c['archetype'].lower()}. {c['pitch']}"
+        + (f"\n\nAPPEARANCE\n{look}" if look else ""),
         creator_notes="Adventure mystery",
-        first_mes="I roll out the map. “Do you see it?”",
+        first_mes=f"I roll out the {prop}. “Do you see it?”",
         alternate_greetings=[
-            "The {{pick::map::chart}} unfolds.",
+            f"The {{{{pick::{prop}::chart}}}} unfolds.",
             "A {{pick::bell::chime}} rings.",
         ],
         character_book=dict(
             name=name + "_Lorebook",
             entries=[
-                lore_entry(i, place)
+                lore_entry(i, place, prop)
                 for i, place in enumerate(
                     ["Station", "Compass", "Guide", "Harbor", "Archivist"]
                 )
@@ -177,16 +239,16 @@ def sample(step, c):
     )
 
 
-def lore_entry(index, name):
+def lore_entry(index, name, prop="map"):
     return dict(
         id=index,
         name=name,
-        keys=[name.lower(), "map"],
+        keys=[name.lower(), prop],
         enabled=True,
         sticky=0,
         priority=5,
         insertion_order=index,
-        content=f"The map bears a hidden reference to the {name.lower()}.",
+        content=f"The {prop} bears a hidden reference to the {name.lower()}.",
     )
 
 
@@ -258,10 +320,11 @@ def pass4_system_prompt(mock: bool = False) -> str:
 
 def refinement_sample(request, data):
     out = {}
+    prop = mock_prop(request.global_exclude)
     if request.generate_tier_actions:
         out["tier_actions"] = {
             f"tier_{i}": [
-                f"Point out clue {i}.{j} on the map" for j in range(1, 5)
+                f"Point out clue {i}.{j} on the {prop}" for j in range(1, 5)
             ]
             for i in range(1, 8)
         }
@@ -280,7 +343,7 @@ def refinement_sample(request, data):
         )
         out["story_arc"] = [
             dict(act=i, title=t, goal="Find the next landmark")
-            for i, t in enumerate(["Map", "Journey", "Ruin", "Home"], 1)
+            for i, t in enumerate([prop.title(), "Journey", "Ruin", "Home"], 1)
         ]
     if request.sharpen_takeover_and_pacing:
         out.update(
@@ -311,11 +374,11 @@ def refinement_sample(request, data):
             first_mes="“Look closer.” " + data.get("first_mes", ""),
             alternate_greetings=[
                 "A {{pick::note::letter}} slips from my coat.",
-                "“You kept the {{pick::map::key}}?”",
+                f"“You kept the {{{{pick::{prop}::key}}}}?”",
             ],
         )
     if request.add_deep_flavor_lorebook:
-        out["deep_lore"] = lore_entry(5, "Watermark")
+        out["deep_lore"] = lore_entry(5, "Watermark", prop)
     if not out:
         raise ValueError("Choose at least one refinement section")
     return out
@@ -373,6 +436,10 @@ def validate(index, result, existing, pinned_dimensions=()):
         skip = set()
         if "visual_palette" in pinned:
             skip.update({"hair", "eyes"})
+        if pinned.intersection({"hair_color", "hair_style"}):
+            skip.add("hair")
+        if "eye_color" in pinned:
+            skip.add("eyes")
         if pinned.intersection(
             {"occupation_context", "personality_contrast", "core_motivation"}
         ):
@@ -416,6 +483,147 @@ def validate(index, result, existing, pinned_dimensions=()):
                 raise llm_provider.ProviderError(exc.detail) from exc
 
 
+def constraint_context(ws, request):
+    rules = request.roll_request()
+    seeds = request.seeds.copy()
+    if rules.include or rules.exclude or rules.global_exclude:
+        choices = concept_pools.candidates(ws, rules)
+        for key in rules.include:
+            seeds.setdefault(key, choices[key][0])
+            if seeds[key] not in choices[key]:
+                raise ValueError(f"{key}: roll again to select an allowed value.")
+        for key, value in seeds.items():
+            if concept_pools.banned(value, rules.bans(key)):
+                raise ValueError(
+                    f"{key}: {value} conflicts with an exclusion. Roll again."
+                )
+    return seeds, dict(
+        appearance_requirements={
+            k: seeds[k] for k in concept_pools.APPEARANCE if seeds.get(k)
+        },
+        identity_requirements={
+            k: seeds[k] for k in concept_pools.IDENTITY if seeds.get(k)
+        },
+        do_not_include=dict(exclude=rules.exclude, global_exclude=rules.global_exclude),
+    )
+
+
+COLOR_SUBJECT = re.compile(
+    r"\b(?:(?P<eye_color>eyes?|eyed|iris|irises)|"
+    r"(?P<hair_color>hair|haired|locks|tresses|curls|braids))\b"
+)
+
+
+def color_segments(clause):
+    head, *modifiers = re.split(
+        r"\b(?:with|above|below|beneath|under|behind|over)\b", clause
+    )
+    # In "hair beneath a red hat is brown", red belongs to the hat and
+    # "is brown" resumes the main subject. Keep each modifier separate.
+    for modifier in modifiers:
+        predicate = re.search(
+            r"\b(?:is|are|was|were|looks?|appears?|turns?)\b", modifier
+        )
+        if predicate and not COLOR_SUBJECT.search(modifier, 0, predicate.start()):
+            head += " " + modifier[predicate.start() :]
+            modifier = modifier[: predicate.start()]
+        yield modifier
+    yield head
+
+
+def color_phrases(text, key):
+    for clause in re.split(r"[,.;!?\n]|\b(?:and|but|while)\b", text):
+        for segment in color_segments(clause):
+            # A modifier belongs to the noun it precedes, even if it is long
+            # or hyphenated ("hair framing blue almond-shaped eyes").
+            subjects = list(COLOR_SUBJECT.finditer(segment))
+            start = 0
+            for index, subject in enumerate(subjects):
+                end = subject.end() if index + 1 < len(subjects) else len(segment)
+                if subject.lastgroup == key:
+                    yield segment[start:end]
+                start = end
+
+
+def excluded_term(result, constraints):
+    bans = constraints["do_not_include"]
+    if not bans["exclude"] and not bans["global_exclude"]:
+        return None
+    required = constraints["appearance_requirements"] | constraints.get(
+        "identity_requirements", {}
+    )
+    fields = {
+        "hair": {"hair_color", "hair_style"},
+        "eyes": {"eye_color"},
+        "body_signature": {"body_type"},
+        "archetype": {"occupation_context"},
+    }
+
+    def strings(value, field=None):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                yield from strings(child, key)
+        elif isinstance(value, list):
+            for child in value:
+                yield from strings(child, field)
+        elif isinstance(value, str):
+            yield field, value.casefold()
+
+    for field, text in strings(result):
+        for term in bans["global_exclude"]:
+            if term.casefold() in text:
+                return term
+        for key, terms in bans["exclude"].items():
+            if field in fields and key not in fields[field]:
+                continue
+            scoped = text
+            if field not in fields and key in COLOR_SUBJECT.groupindex:
+                scoped = "\n".join(color_phrases(text, key))
+            elif field not in fields:
+                for other, value in required.items():
+                    if other != key:
+                        scoped = scoped.replace(value.casefold(), " ")
+            for term in terms:
+                if term.casefold() in scoped:
+                    return term
+    return None
+
+
+def validate_constraints(index, result, constraints):
+    look = constraints["appearance_requirements"]
+    if term := excluded_term(result, constraints):
+        raise llm_provider.ProviderError(
+            f"Pass {index} included excluded trait: {term}"
+        )
+
+    def require(text, keys):
+        for key in keys:
+            if key in look and look[key].casefold() not in text.casefold():
+                raise llm_provider.ProviderError(
+                    f"Pass {index} omitted required {key}: {look[key]}"
+                )
+
+    def check_colors(fields):
+        require(fields["hair"], ("hair_color", "hair_style"))
+        require(fields["eyes"], ("eye_color",))
+
+    if index == 1:
+        for pitch in result["concepts"]:
+            check_colors(pitch)
+            require(" ".join((pitch["pitch"], pitch["hair"], pitch["eyes"])), look)
+    elif index == 2:
+        profile = result["visual_profile"]
+        check_colors(profile)
+        require(profile["core_visual"], look)
+        require(profile["body_signature"], ("body_type",))
+    elif look:
+        description = result["description"]
+        start = description.upper().find("APPEARANCE")
+        if start < 0:
+            raise llm_provider.ProviderError("Pass 3 omitted the APPEARANCE section.")
+        require(description[start:], look)
+
+
 async def step(ws, cfg, index, request):
     route = cfg.routing
     provider_id = request.provider_id
@@ -428,9 +636,15 @@ async def step(ws, cfg, index, request):
             else route.drafter_pass_1_3_provider_id
         )
     existing = []
+    seeds = request.seeds
+    pinned = set(request.pinned_dimensions)
+    if index < 4:
+        seeds, constraints = constraint_context(ws, request)
+        pinned.update(constraints["appearance_requirements"])
+        pinned.update(constraints["identity_requirements"])
     context = dict(
         brief=request.brief,
-        seeds=request.seeds,
+        seeds=seeds,
         custom_twist=request.custom_twist,
         concept=request.concept,
         previous=request.card,
@@ -438,17 +652,31 @@ async def step(ws, cfg, index, request):
     if index == 1:
         existing = [cards.traits(c) for _, c in cards.roster(cfg)]
         context["avoid"] = existing
-        example = concepts(existing if ws.mock else [])
+        example = (
+            concepts(existing, seeds, request.global_exclude)
+            if ws.mock
+            else concepts([], seeds)
+        )
         if len(example["concepts"]) != 3:
             raise ValueError("Mock concept pool exhausted")
-        if request.seeds or request.custom_twist:
+        if seeds or request.custom_twist:
+            details = seeds.copy()
+            if (
+                constraints["appearance_requirements"]
+                and "visual_palette" not in pinned
+            ):
+                details.pop("visual_palette", None)
+            look = concept_pools.palette(details)
+            for key in concept_pools.APPEARANCE:
+                details.pop(key, None)
             for concept in example["concepts"]:
-                concept["pitch"] = " ".join(
+                concept["pitch"] = "\n".join(
                     filter(
                         None,
                         [
                             concept["pitch"],
-                            ", ".join(request.seeds.values()),
+                            look,
+                            ", ".join(filter(None, details.values())),
                             request.custom_twist,
                         ],
                     )
@@ -468,7 +696,8 @@ async def step(ws, cfg, index, request):
         )
         example = refinement_sample(request, data)
     else:
-        example = sample(index, request.concept)
+        prop = mock_prop(request.global_exclude) if ws.mock else "map"
+        example = sample(index, request.concept, seeds, prop)
         if index == 2:
             context["milestones"] = example["escalation_profile"]["milestones"]
             context["interaction_tags"] = cards.INTERACTION_TAGS
@@ -519,7 +748,7 @@ async def step(ws, cfg, index, request):
         "Fuse the wildcard traits and optional twist into three distinct adult character pitches. "
         "Honor all pinned seed traits even if pitches share them (e.g. hair, age, setting), "
         "always use three unique names not in the existing roster, and vary all unpinned traits."
-        if request.pinned_dimensions
+        if pinned
         else "Fuse the wildcard traits and optional twist into three distinct adult character pitches. Honor locks and avoid roster names, hair, eyes and archetypes."
     )
     task = [
@@ -533,6 +762,20 @@ async def step(ws, cfg, index, request):
         "Write distinctive prose with {{pick::one::two}} variations in both alternative openings. Include five keyword lore entries covering locations, props and NPCs.",
         PASS_4_SYSTEM_PROMPT if ws.mock else pass4_system_prompt(ws.mock),
     ][index]
+    if index < 4:
+        context["constraints"] = constraints
+        task += (
+            " Treat constraints as hard requirements. Honor identity_requirements and reproduce every "
+            "appearance_requirements value verbatim, even when shared. MUST AVOID / DO NOT INCLUDE "
+            "global_exclude terms anywhere. Apply each do_not_include.exclude list to its own trait "
+            "throughout appearance, setting, occupation, personality, wardrobe, and openings. "
+            "In prose, label colors explicitly as '<hair_color> hair' and '<eye_color> eyes'. "
+            "These rules override the twist. "
+        ) + {
+            1: "Each pitch must include hair_color and hair_style in hair, eye_color in eyes, and remaining look details in pitch.",
+            2: "Put all look details in visual_profile.core_visual, body_type in body_signature, hair_color and hair_style in hair, and eye_color in eyes.",
+            3: "Put all look details in the APPEARANCE section of description.",
+        }[index]
     prompt = json.dumps(context, ensure_ascii=False)
 
     async def execute(provider):
@@ -541,7 +784,9 @@ async def step(ws, cfg, index, request):
             if ws.mock
             else await llm_provider.complete_json(provider, task, prompt, contract)
         )
-        validate(index, result, existing, request.pinned_dimensions)
+        validate(index, result, existing, pinned)
+        if index < 4:
+            validate_constraints(index, result, constraints)
         return result
 
     result, meta = await llm_provider.routed(cfg, provider_id, execute)
@@ -556,11 +801,21 @@ async def step(ws, cfg, index, request):
         for milestone, ratio in zip(p["milestones"], cards.SCALE, strict=True):
             milestone["at"] = round(p["threshold_points"] * ratio / 100)
         data["extensions"].update(result)
-        if request.seeds:
-            data["extensions"]["concept_seeds"] = request.seeds
-            genre = request.seeds.get("genre_setting", "").strip()
+        if seeds:
+            data["extensions"]["concept_seeds"] = seeds
+            genre = seeds.get("genre_setting", "").strip()
             if genre:
                 data["tags"] = [genre]
+        if (
+            request.include
+            or request.exclude
+            or request.global_exclude
+            or request.pins
+            or request.locked
+        ):
+            data["extensions"]["constraints_summary"] = dict(
+                include=request.roll_request().include, **constraints["do_not_include"]
+            )
     else:
         data.update(result)
     cards.Card.model_validate(card)
@@ -626,11 +881,8 @@ def pass4_presets(mock: bool = False) -> list[dict]:
     return PASS_4_PRESETS
 
 
-class BatchRequest(BaseModel):
+class BatchRequest(TraitRequest):
     count: int = Field(default=3, ge=1, le=20)
-    locked: dict[str, str] = {}
-    pins: dict[str, list[str]] = {}
-    custom_twist: str = ""
     preset_ids: list[str] | None = None
     chip_mode: Literal["all", "base_plus_random"] = "base_plus_random"
     custom_note: str = ""
@@ -659,21 +911,6 @@ class BatchRequest(BaseModel):
         if self.wardrobe_source == "catalog":
             return min(self.outfit_preview_count, self.wardrobe_outfit_count)
         return self.outfit_preview_count
-
-
-def normalize_batch_pins(request: BatchRequest) -> dict[str, list[str]]:
-    merged: dict[str, list[str]] = {}
-    valid_dims = set(concept_pools.Pools.model_fields.keys())
-    for dim, val in (request.locked or {}).items():
-        if dim in valid_dims and val and val.strip():
-            merged.setdefault(dim, []).append(val.strip())
-    for dim, vals in (request.pins or {}).items():
-        if dim not in valid_dims:
-            continue
-        cleaned = [v.strip() for v in vals if isinstance(v, str) and v.strip()]
-        if cleaned:
-            merged[dim] = cleaned
-    return merged
 
 
 def apply_changes(card: dict, changes: list[dict]) -> dict:
@@ -802,12 +1039,11 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
     base_id = active_ids[0] if active_ids else ""
     flavor_pool = [pid for pid in active_ids if pid != base_id]
     random.shuffle(flavor_pool)
-    pin_pools = normalize_batch_pins(request)
-    pin_orders: dict[str, list[str]] = {}
-    for dim, vals in pin_pools.items():
-        order = list(vals)
+    roll_request = request.roll_request()
+    choices = concept_pools.candidates(ws, roll_request)
+    pin_orders = {dim: choices[dim] for dim in roll_request.include}
+    for order in pin_orders.values():
         random.shuffle(order)
-        pin_orders[dim] = order
     pinned_dims = list(pin_orders.keys())
     started = datetime.now(timezone.utc).isoformat()
     cancelled = False
@@ -860,15 +1096,22 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
             }
             roll_res = concept_pools.roll(
                 ws,
-                concept_pools.Roll(
-                    locked=char_locked,
-                    previous=prev_seeds,
-                    count=1,
+                roll_request.model_copy(
+                    update=dict(locked=char_locked, previous=prev_seeds)
                 ),
                 cfg=cfg,
             )
             seeds = roll_res["rolls"][0]["seeds"]
             prev_seeds = seeds
+            draft_request = Draft(
+                seeds=seeds,
+                pinned_dimensions=pinned_dims,
+                include=pin_orders,
+                exclude=request.exclude,
+                global_exclude=request.global_exclude,
+                custom_twist=request.custom_twist,
+                provider_id=request.pass_1_3_provider_id,
+            )
             await stage("Concept", "Pass 1: pitching concepts…")
 
             # Pass 1 — retry once if all 3 pitched names somehow collide on disk
@@ -878,12 +1121,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                     ws,
                     cfg,
                     1,
-                    Draft(
-                        seeds=seeds,
-                        pinned_dimensions=pinned_dims,
-                        custom_twist=request.custom_twist,
-                        provider_id=request.pass_1_3_provider_id,
-                    ),
+                    draft_request,
                 )
                 candidates = [
                     c for c in p1["concepts"] if _is_unused_name(cfg, c["name"])
@@ -903,12 +1141,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 ws,
                 cfg,
                 2,
-                Draft(
-                    seeds=seeds,
-                    custom_twist=request.custom_twist,
-                    concept=chosen_concept,
-                    provider_id=request.pass_1_3_provider_id,
-                ),
+                draft_request.model_copy(update=dict(concept=chosen_concept)),
             )
             card = p2["card"]
             job["current"] = char_start_step + 2
@@ -919,13 +1152,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 ws,
                 cfg,
                 3,
-                Draft(
-                    seeds=seeds,
-                    custom_twist=request.custom_twist,
-                    concept=chosen_concept,
-                    card=card,
-                    provider_id=request.pass_1_3_provider_id,
-                ),
+                draft_request.model_copy(update=dict(concept=chosen_concept, card=card)),
             )
             card = p3["card"]
             job["current"] = char_start_step + 3
@@ -965,17 +1192,23 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 Draft(
                     card=card,
                     provider_id=request.pass_4_provider_id,
+                    global_exclude=request.global_exclude if ws.mock else [],
                     local_direction_note=direction_note,
                     use_taste_rules=request.use_taste_rules,
                 ),
             )
-            changes = p4["proposed_changes"]
-            if collection:
-                changes = [
-                    c
-                    for c in changes
-                    if not c["path"].startswith("data.extensions.wardrobe_profile")
-                ]
+            # Batch applies proposals automatically. Keep the approved Pass 3
+            # value whenever refinement would bring an excluded trait back.
+            _, constraints = constraint_context(ws, draft_request)
+            changes = []
+            for change in p4["proposed_changes"]:
+                path = change["path"]
+                if collection and path.startswith("data.extensions.wardrobe_profile"):
+                    continue
+                if excluded_term(change["after"], constraints):
+                    job["logs"].append(f"{label_prefix} Skipped {path} due to an exclusion")
+                    continue
+                changes.append(change)
             card = apply_changes(card, changes)
             # Ensure avatar filename matches character name cleanly
             card["data"]["name"] = char_name

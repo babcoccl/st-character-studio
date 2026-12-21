@@ -3,7 +3,8 @@ import { Execution, Refine } from "./Refine";
 import { WardrobeCatalog } from "./WardrobeCatalog";
 import { Batch } from "./Batch";
 import { ProviderPanel, PoolEditor } from "./Providers";
-import { Wildcards } from "./Wildcards";
+import { Roll, Wildcards } from "./Wildcards";
+import { empty } from "./traits";
 import {
   Plug,
   RefreshCw,
@@ -106,8 +107,8 @@ export function Drafter({ ctx }: { ctx: Context }) {
   const mode = ctx.drafterMode;
   const setMode = ctx.setDrafterMode;
   const [step, setStep] = useState(0),
-    [brief, setBrief] = useState(""),
-    [seeds, setSeeds] = useState<Record<string, string>>({}),
+    [rules, setRules] = useState(empty),
+    [roll, setRoll] = useState<Roll>(),
     [locked, setLocked] = useState<Record<string, boolean>>({}),
     [overrides, choose] = useState<Record<number, string>>({}),
     [last, track] = useState<Row>(),
@@ -141,11 +142,11 @@ export function Drafter({ ctx }: { ctx: Context }) {
     wait(true);
     try {
       const result = await api("drafter/step/" + index, "POST", {
-        custom_twist: brief,
-        seeds,
+        ...rules,
+        seeds: roll?.seeds,
         pinned_dimensions: Object.keys(locked).filter((k) => locked[k]),
         provider_id: provider(index),
-        concept: options[selected] || {},
+        concept: index === 1 ? {} : options[selected],
         card: index > 2 ? JSON.parse(json) : {},
       });
       if (index === 1) {
@@ -250,11 +251,17 @@ export function Drafter({ ctx }: { ctx: Context }) {
                 {step <= 1 && (
                   <section className="panel stack">
                     <Wildcards
-                      seeds={seeds}
-                      setSeeds={(values) => {
-                        // The initial automatic roll is the untouched default.
-                        if (Object.keys(seeds).length) ctx.dirty(true);
-                        setSeeds(values);
+                      result={roll}
+                      setResult={(value) => {
+                        if (roll) ctx.dirty(true);
+                        setRoll(value);
+                        setStep(0);
+                      }}
+                      rules={rules}
+                      change={(next) => {
+                        setRules(next);
+                        setStep(0);
+                        ctx.dirty(true);
                       }}
                       locked={locked}
                       setLocked={(values) => {
@@ -262,33 +269,8 @@ export function Drafter({ ctx }: { ctx: Context }) {
                         ctx.dirty(true);
                       }}
                       busy={busy}
+                      pitch={step ? undefined : () => generate(1)}
                     />
-                    <label>
-                      Optional twist / guardrail
-                      <textarea
-                        rows={2}
-                        placeholder="A secret, a boundary or a surprising connection…"
-                        value={brief}
-                        onChange={(e) => {
-                          setBrief(e.target.value);
-                          ctx.dirty(true);
-                        }}
-                      />
-                    </label>
-                    {!step && (
-                      <button
-                        className="primary"
-                        disabled={
-                          busy ||
-                          Object.keys(seeds).length !== 6 ||
-                          Object.values(seeds).some((v) => !v.trim())
-                        }
-                        onClick={() => generate(1)}
-                      >
-                        <WandSparkles />
-                        Pitch three concepts
-                      </button>
-                    )}
                   </section>
                 )}
                 {review && (
@@ -378,7 +360,11 @@ export function Drafter({ ctx }: { ctx: Context }) {
                         disabled={busy}
                         onClick={async () =>
                           show(
-                            await api<string[]>("lint", "POST", JSON.parse(json)),
+                            await api<string[]>(
+                              "lint",
+                              "POST",
+                              JSON.parse(json),
+                            ),
                           )
                         }
                       >
@@ -398,10 +384,15 @@ export function Drafter({ ctx }: { ctx: Context }) {
                       <img className="draftimg" src={portrait} />
                     ) : (
                       <small>
-                        Saving without a preview creates a plain placeholder avatar.
+                        Saving without a preview creates a plain placeholder
+                        avatar.
                       </small>
                     )}
-                    <button disabled={busy} className="primary" onClick={commit}>
+                    <button
+                      disabled={busy}
+                      className="primary"
+                      onClick={commit}
+                    >
                       <Save />
                       Save card & PNG
                     </button>

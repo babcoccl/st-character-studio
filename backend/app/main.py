@@ -605,6 +605,19 @@ def create_app(workspace=None):
     def roll(request: concepts.Roll):
         return concepts.roll(ws, request)
 
+    @app.get("/api/drafter/constraint-presets")
+    def constraint_presets():
+        return concepts.presets(ws)
+
+    @app.post("/api/drafter/constraint-presets")
+    def save_constraint_preset(request: concepts.Preset):
+        concepts.candidates(ws, concepts.Roll(**request.model_dump()))
+        return concepts.presets(ws, save=request)
+
+    @app.delete("/api/drafter/constraint-presets")
+    def delete_constraint_preset(name: str):
+        return concepts.presets(ws, delete=name)
+
     @app.post("/api/characters/{key}/local-refine")
     async def refine(key: str, request: draft.Draft):
         saved = cards.read(ws.cfg, key)
@@ -629,6 +642,7 @@ def create_app(workspace=None):
 
     @app.post("/api/drafter/batch")
     async def batch_start(request: draft.BatchRequest):
+        concepts.candidates(ws, request.roll_request())
         cfg = ws.cfg
         started = start(
             batch_resource(cfg),

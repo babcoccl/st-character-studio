@@ -39,12 +39,19 @@ def test_pools_and_locked_rolls(studio):
             and r["seeds"]["personality_contrast"] == "Custom"
         )
         assert r["seeds"]["core_motivation"] == "Returning home"
-        assert len(r["fresh"]) == 6 and 0 <= r["novelty_score"] <= 100
+        assert r["fresh"].keys() == r["seeds"].keys() == deck.keys()
+        assert 0 <= r["novelty_score"] <= 100
     assert len({r["seeds"]["occupation_context"] for r in rolls}) > 1
 
 
 def test_palette_weights(studio, monkeypatch):
-    _, client = studio
+    ws, client = studio
+    deck = concepts.deck(ws)
+    deck["hair_color"] = [
+        cards.traits(cards.read(ws.cfg, "Elena"))["hair"],
+        "Ocean blue",
+    ]
+    concepts.deck(ws, concepts.Pools(**deck))
     values = {}
 
     def choose(options, weights, k):
@@ -54,7 +61,192 @@ def test_palette_weights(studio, monkeypatch):
     monkeypatch.setattr(concepts.random, "choices", choose)
     roll = client.post("/api/drafter/roll-seeds", json={}).json()["rolls"][0]
     assert not roll["fresh"]["visual_palette"]
-    assert values[roll["seeds"]["visual_palette"]] < max(values.values()) == 1
+    assert values[roll["seeds"]["hair_color"]] < values["Ocean blue"] == 1
+    assert roll["seeds"]["hair_color"] in roll["seeds"]["visual_palette"]
+
+
+def test_legacy_pool_migration_and_update(studio):
+    ws, client = studio
+    path = ws.data / "concept_pools.json"
+    legacy = {k: [f"Custom {k}"] for k in (*concepts.IDENTITY, "visual_palette")}
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    url = "/api/drafter/concept-pools"
+    pools = client.get(url).json()
+    assert pools == json.loads(path.read_bytes()) == concepts.DEFAULTS | legacy
+    pools["hair_color"] = ["Blue"]
+    pools["distinguishing_features"] = []
+    assert client.put(url, json=pools).is_success
+    assert client.put(url, json=legacy).json() == pools
+    result = client.post("/api/drafter/roll-seeds", json={}).json()
+    assert result["rolls"][0]["seeds"]["distinguishing_features"] == ""
+
+
+def test_structured_roll_and_exclusions(studio):
+    _, client = studio
+    params = dict(
+        include={"hair_color": ["Auburn", "Ocean blue", "Silver blonde"]},
+        exclude={"hair_color": ["SILVER"], "genre_setting": ["frontier", "fantasy"]},
+        global_exclude=["glASSES", "tattoo"],
+        count=60,
+    )
+    rolls = client.post("/api/drafter/roll-seeds", json=params).json()["rolls"]
+    assert {r["seeds"]["hair_color"] for r in rolls} == {"Auburn", "Ocean blue"}
+    for roll in rolls:
+        seeds = roll["seeds"]
+        assert seeds["visual_palette"] == concepts.palette(seeds)
+        assert not concepts.banned(
+            " ".join(seeds.values()), ["glasses", "tattoo", "frontier", "fantasy"]
+        )
+
+
+@pytest.mark.parametrize("endpoint", ["roll-seeds", "batch", "step/1"])
+def test_constraints_rejected_before_generation(studio, endpoint):
+    _, client = studio
+    for params in [
+        dict(
+            include={"hair_color": ["Auburn", "Copper red"]},
+            exclude={"hair_color": ["auburn"]},
+        ),
+        dict(exclude={"hair_color": concepts.DEFAULTS["hair_color"]}),
+        dict(include={"hair_color": ["Copper red"]}, global_exclude=["COPPER"]),
+        dict(locked={"hair_color": "Auburn"}, global_exclude=["Auburn"]),
+    ]:
+        res = client.post("/api/drafter/" + endpoint, json=params)
+        assert res.status_code == 422 and "Hair color" in res.json()["detail"]
+
+
+def test_scoped_eye_ban_allows_required_blue_hair(studio):
+    _, client = studio
+    rules = dict(
+        include={"hair_color": ["Ocean blue"]}, exclude={"eye_color": ["blue"]}
+    )
+    seeds = client.post("/api/drafter/roll-seeds", json=rules).json()["rolls"][0][
+        "seeds"
+    ]
+    body = dict(seeds=seeds, **rules)
+    for index in range(1, 4):
+        response = client.post(f"/api/drafter/step/{index}", json=body)
+        assert response.is_success, response.text
+        if index == 1:
+            body["concept"] = response.json()["concepts"][0]
+        else:
+            body["card"] = response.json()["card"]
+    assert "Ocean blue hair" in body["card"]["data"]["description"]
+    _, constraints = draft.constraint_context(studio[0], draft.Draft(**body))
+    assert draft.excluded_term({"eyes": "Ocean blue"}, constraints) == "blue"
+    assert draft.excluded_term("Ocean blue hair and blue eyes", constraints) == "blue"
+    assert draft.excluded_term("Her hair is Ocean blue.", constraints) is None
+    data = body["card"]["data"]
+    for phrase in ("Ocean blue hair and Ocean blue eyes", "Her eyes are OCEAN BLUE."):
+        with pytest.raises(llm_provider.ProviderError, match="excluded trait: blue"):
+            draft.validate_constraints(
+                3, {"description": data["description"] + " " + phrase}, constraints
+            )
+
+    reverse = dict(
+        appearance_requirements={"eye_color": "Deep brown"},
+        do_not_include=dict(exclude={"hair_color": ["brown"]}, global_exclude=[]),
+    )
+    assert draft.excluded_term("Deep brown eyes, auburn hair", reverse) is None
+    assert draft.excluded_term("Deep brown eyes, deep brown hair", reverse) == "brown"
+    assert (
+        draft.excluded_term("Her eyes follow a strand of brown curly hair", reverse)
+        == "brown"
+    )
+    assert (
+        draft.excluded_term("Her eyes are deep brown beneath auburn hair", reverse)
+        is None
+    )
+
+
+def test_eye_ban_with_hair_dye_twist(studio):
+    _, client = studio
+    twist = "She dyes her hair Chestnut brown"
+    rules = dict(
+        include={"hair_color": ["Chestnut brown"], "eye_color": ["Emerald green"]},
+        exclude={"eye_color": ["brown"]},
+        custom_twist=twist,
+    )
+    url = "/api/drafter/step/1"
+    response = client.post(url, json=rules)
+    assert response.is_success, response.text
+    assert all(twist in pitch["pitch"] for pitch in response.json()["concepts"])
+
+    rules["custom_twist"] = "Chestnut brown hair frames her emerald green eyes."
+    assert client.post(url, json=rules).is_success
+    rules["custom_twist"] = "Chestnut brown hair frames her chestnut brown eyes."
+    assert client.post(url, json=rules).status_code == 422
+    for twist in (
+        "She brushes hair off brown-green eyes.",
+        "Her hair frames brown almond-shaped eyes.",
+    ):
+        response = client.post(url, json={**rules, "custom_twist": twist})
+        assert response.status_code == 422
+        assert "excluded trait: brown" in response.json()["detail"]
+
+    rules["custom_twist"] = twist + " and her eyes are Chestnut brown."
+    response = client.post(url, json=rules)
+    assert response.status_code == 422
+    assert "excluded trait: brown" in response.json()["detail"]
+
+    rules["custom_twist"] = "She wears a brown coat."
+    assert client.post(url, json=rules).is_success
+    rules["global_exclude"] = ["coat"]
+    assert client.post(url, json=rules).status_code == 422
+
+
+def test_color_predicates_after_prepositions(studio):
+    _, client = studio
+    rules = dict(
+        include={"hair_color": ["Honey blonde"], "eye_color": ["Deep brown"]},
+        exclude={"hair_color": ["brown"], "eye_color": ["blue"]},
+    )
+    url = "/api/drafter/step/1"
+    for twist, color in (
+        ("Her hair beneath her hat is brown.", "brown"),
+        ("Her eyes behind her glasses are blue.", "blue"),
+        ("Blonde hair with eyes that are blue.", "blue"),
+    ):
+        response = client.post(url, json={**rules, "custom_twist": twist})
+        assert response.status_code == 422
+        assert f"excluded trait: {color}" in response.json()["detail"]
+
+    rules["custom_twist"] = (
+        "Her hair beneath a brown hat is blonde. Her eyes behind blue frames are brown."
+    )
+    response = client.post(url, json=rules)
+    assert response.is_success, response.text
+
+
+def test_constraint_presets(studio):
+    ws, client = studio
+    url = "/api/drafter/constraint-presets"
+    assert client.get(url).json() == []
+    preset = dict(
+        name="Coastal",
+        include={"hair_color": ["Auburn"]},
+        exclude={},
+        global_exclude=["Glasses"],
+        custom_twist="A storm",
+    )
+    assert client.post(url, json=preset).json() == [preset]
+    preset["custom_twist"] = "A regatta"
+    assert client.post(url, json=preset).json() == [preset]
+    assert (ws.data / "drafter_presets.json").exists()
+    assert client.get(url).json() == [preset]
+    assert client.delete(url, params={"name": "Coastal"}).json() == []
+    assert client.get(url).json() == []
+
+
+def test_lint_recognizes_rolled_heritage_only_when_present():
+    card = cards.blank("Robin")
+    ext = card["data"]["extensions"]
+    ext["concept_seeds"] = {"ethnicity_heritage": "Black / Afro-Caribbean"}
+    ext["visual_profile"]["core_visual"] = "Black / Afro-Caribbean, warm gray eyes"
+    warning = "Check ethnicity or visual anchor in core visual"
+    assert warning not in cards.lint(None, card, known={})
+    ext["visual_profile"]["core_visual"] = "Warm gray eyes"
+    assert warning in cards.lint(None, card, known={})
 
 
 def test_route_overrides_and_diff(studio):

@@ -145,9 +145,7 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await button("Test provider").last().click();
   await expect(page.getByText(/Simulated ·/)).toBeVisible();
   await button("Edit pools").click();
-  await dialog
-    .getByLabel("Pool", { exact: true })
-    .selectOption("core_motivation");
+  await dialog.getByRole("button", { name: /Core motivation/ }).click();
   await dialog.getByLabel("Core motivation 1").fill("A lost heirloom");
   await button("Save pools").click();
   await expect(dialog).toBeHidden();
@@ -171,10 +169,10 @@ test("edit, prune, grade and draft in the isolated studio", async ({
   await expect(genre).not.toHaveValue(setting);
   await expect(age).toHaveValue(locked);
   const newSetting = await genre.inputValue();
-  const palette = page.getByLabel("Visual palette", { exact: true });
-  const oldPalette = await palette.inputValue();
-  await button("Re-roll Visual palette").click();
-  await expect(palette).not.toHaveValue(oldPalette);
+  const hair = page.getByLabel("Hair color", { exact: true });
+  const oldHair = await hair.inputValue();
+  await button("Re-roll Hair color").click();
+  await expect(hair).not.toHaveValue(oldHair);
   await expect(genre).toHaveValue(newSetting);
   await page
     .getByLabel("Optional twist / guardrail")
