@@ -135,6 +135,20 @@ def test_scoped_eye_ban_allows_required_blue_hair(studio):
     _, constraints = draft.constraint_context(studio[0], draft.Draft(**body))
     assert draft.excluded_term({"eyes": "Ocean blue"}, constraints) == "blue"
     assert draft.excluded_term("Ocean blue hair and blue eyes", constraints) == "blue"
+    assert draft.excluded_term("Her hair is Ocean blue.", constraints) is None
+    data = body["card"]["data"]
+    for phrase in ("Ocean blue hair and Ocean blue eyes", "Her eyes are OCEAN BLUE."):
+        with pytest.raises(llm_provider.ProviderError, match="excluded trait: blue"):
+            draft.validate_constraints(
+                3, {"description": data["description"] + " " + phrase}, constraints
+            )
+
+    reverse = dict(
+        appearance_requirements={"eye_color": "Deep brown"},
+        do_not_include=dict(exclude={"hair_color": ["brown"]}, global_exclude=[]),
+    )
+    assert draft.excluded_term("Deep brown eyes, auburn hair", reverse) is None
+    assert draft.excluded_term("Deep brown eyes, deep brown hair", reverse) == "brown"
 
 
 def test_constraint_presets(studio):

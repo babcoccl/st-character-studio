@@ -1,6 +1,7 @@
 import asyncio
 import json
 import random
+import re
 import time
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -507,6 +508,28 @@ def constraint_context(ws, request):
     )
 
 
+def scoped_prose(text, key, required):
+    color_labels = {"hair_color": "hair", "eye_color": "eyes?"}
+    for other, value in required.items():
+        value = value.casefold()
+        if other == key or value not in text:
+            continue
+        if key in color_labels and other in color_labels:
+            # Exempt only the labeled color. "Ocean blue hair" and "Ocean blue
+            # eyes" can appear together even when blue is banned for eyes.
+            label = color_labels[other]
+            color = re.escape(value)
+            text = re.sub(
+                rf"(?<!\w){color}[\s-]+{label}\b|"
+                rf"\b{label}(?:\s+colou?r)?(?:\s+(?:is|are|of)\s+|\s*:\s*){color}(?!\w)",
+                " ",
+                text,
+            )
+        else:
+            text = text.replace(value, " ")
+    return text
+
+
 def excluded_term(result, constraints):
     bans = constraints["do_not_include"]
     if not bans["exclude"] and not bans["global_exclude"]:
@@ -538,13 +561,7 @@ def excluded_term(result, constraints):
         for key, terms in bans["exclude"].items():
             if field in fields and key not in fields[field]:
                 continue
-            scoped = text
-            if field not in fields:
-                # Mixed prose can contain other required traits, e.g. Ocean blue hair
-                # when blue is excluded for eyes. Keep checking the remaining prose.
-                for other, value in required.items():
-                    if other != key:
-                        scoped = scoped.replace(value.casefold(), " ")
+            scoped = text if field in fields else scoped_prose(text, key, required)
             for term in terms:
                 if term.casefold() in scoped:
                     return term
@@ -628,12 +645,16 @@ async def step(ws, cfg, index, request):
                 and "visual_palette" not in pinned
             ):
                 details.pop("visual_palette", None)
+            look = concept_pools.palette(details)
+            for key in concept_pools.APPEARANCE:
+                details.pop(key, None)
             for concept in example["concepts"]:
                 concept["pitch"] = " ".join(
                     filter(
                         None,
                         [
                             concept["pitch"],
+                            look,
                             ", ".join(filter(None, details.values())),
                             request.custom_twist,
                         ],
@@ -727,6 +748,7 @@ async def step(ws, cfg, index, request):
             "appearance_requirements value verbatim, even when shared. MUST AVOID / DO NOT INCLUDE "
             "global_exclude terms anywhere. Apply each do_not_include.exclude list to its own trait "
             "throughout appearance, setting, occupation, personality, wardrobe, and openings. "
+            "In prose, label colors explicitly as '<hair_color> hair' and '<eye_color> eyes'. "
             "These rules override the twist. "
         ) + {
             1: "Each pitch must include hair_color and hair_style in hair, eye_color in eyes, and remaining look details in pitch.",
