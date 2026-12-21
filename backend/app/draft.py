@@ -508,25 +508,22 @@ def constraint_context(ws, request):
     )
 
 
+COLOR_SUBJECTS = {
+    "eye_color": re.compile(r"\b(?:eyes?|eyed|iris|irises)\b"),
+    "hair_color": re.compile(r"\b(?:hair|haired|locks|tresses|curls|braids)\b"),
+}
+
+
 def scoped_prose(text, key, required):
-    color_labels = {"hair_color": "hair", "eye_color": "eyes?"}
+    if key in COLOR_SUBJECTS:
+        # Check the clauses describing this trait, regardless of where the
+        # color occurs relative to its subject. Global bans use the full text.
+        clauses = re.split(r"[,.;!?\n]|\b(?:and|but|with|while)\b", text)
+        subject = COLOR_SUBJECTS[key]
+        return "\n".join(clause for clause in clauses if subject.search(clause))
     for other, value in required.items():
-        value = value.casefold()
-        if other == key or value not in text:
-            continue
-        if key in color_labels and other in color_labels:
-            # Exempt only the labeled color. "Ocean blue hair" and "Ocean blue
-            # eyes" can appear together even when blue is banned for eyes.
-            label = color_labels[other]
-            color = re.escape(value)
-            text = re.sub(
-                rf"(?<!\w){color}[\s-]+{label}\b|"
-                rf"\b{label}(?:\s+colou?r)?(?:\s+(?:is|are|of)\s+|\s*:\s*){color}(?!\w)",
-                " ",
-                text,
-            )
-        else:
-            text = text.replace(value, " ")
+        if other != key:
+            text = text.replace(value.casefold(), " ")
     return text
 
 
@@ -649,7 +646,7 @@ async def step(ws, cfg, index, request):
             for key in concept_pools.APPEARANCE:
                 details.pop(key, None)
             for concept in example["concepts"]:
-                concept["pitch"] = " ".join(
+                concept["pitch"] = "\n".join(
                     filter(
                         None,
                         [

@@ -151,6 +151,30 @@ def test_scoped_eye_ban_allows_required_blue_hair(studio):
     assert draft.excluded_term("Deep brown eyes, deep brown hair", reverse) == "brown"
 
 
+def test_eye_ban_with_hair_dye_twist(studio):
+    _, client = studio
+    twist = "She dyes her hair Chestnut brown"
+    rules = dict(
+        include={"hair_color": ["Chestnut brown"], "eye_color": ["Emerald green"]},
+        exclude={"eye_color": ["brown"]},
+        custom_twist=twist,
+    )
+    url = "/api/drafter/step/1"
+    response = client.post(url, json=rules)
+    assert response.is_success, response.text
+    assert all(twist in pitch["pitch"] for pitch in response.json()["concepts"])
+
+    rules["custom_twist"] = twist + " and her eyes are Chestnut brown."
+    response = client.post(url, json=rules)
+    assert response.status_code == 422
+    assert "excluded trait: brown" in response.json()["detail"]
+
+    rules["custom_twist"] = "She wears a brown coat."
+    assert client.post(url, json=rules).is_success
+    rules["global_exclude"] = ["coat"]
+    assert client.post(url, json=rules).status_code == 422
+
+
 def test_constraint_presets(studio):
     ws, client = studio
     url = "/api/drafter/constraint-presets"
