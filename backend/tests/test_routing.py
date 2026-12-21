@@ -115,6 +115,28 @@ def test_constraints_rejected_before_generation(studio, endpoint):
         assert res.status_code == 422 and "Hair color" in res.json()["detail"]
 
 
+def test_scoped_eye_ban_allows_required_blue_hair(studio):
+    _, client = studio
+    rules = dict(
+        include={"hair_color": ["Ocean blue"]}, exclude={"eye_color": ["blue"]}
+    )
+    seeds = client.post("/api/drafter/roll-seeds", json=rules).json()["rolls"][0][
+        "seeds"
+    ]
+    body = dict(seeds=seeds, **rules)
+    for index in range(1, 4):
+        response = client.post(f"/api/drafter/step/{index}", json=body)
+        assert response.is_success, response.text
+        if index == 1:
+            body["concept"] = response.json()["concepts"][0]
+        else:
+            body["card"] = response.json()["card"]
+    assert "Ocean blue hair" in body["card"]["data"]["description"]
+    _, constraints = draft.constraint_context(studio[0], draft.Draft(**body))
+    assert draft.excluded_term({"eyes": "Ocean blue"}, constraints) == "blue"
+    assert draft.excluded_term("Ocean blue hair and blue eyes", constraints) == "blue"
+
+
 def test_constraint_presets(studio):
     ws, client = studio
     url = "/api/drafter/constraint-presets"

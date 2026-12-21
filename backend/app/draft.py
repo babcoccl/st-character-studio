@@ -493,29 +493,56 @@ def constraint_context(ws, request):
     )
 
 
-def validate_constraints(index, result, constraints):
-    look = constraints["appearance_requirements"]
+def excluded_term(result, constraints):
     bans = constraints["do_not_include"]
-    forbidden = bans["global_exclude"] + [
-        term for values in bans["exclude"].values() for term in values
-    ]
+    if not bans["exclude"] and not bans["global_exclude"]:
+        return None
+    required = constraints["appearance_requirements"] | constraints.get(
+        "identity_requirements", {}
+    )
+    fields = {
+        "hair": {"hair_color", "hair_style"},
+        "eyes": {"eye_color"},
+        "body_signature": {"body_type"},
+        "archetype": {"occupation_context"},
+    }
 
-    def check_text(value):
+    def strings(value, field=None):
         if isinstance(value, dict):
-            for child in value.values():
-                check_text(child)
+            for key, child in value.items():
+                yield from strings(child, key)
         elif isinstance(value, list):
             for child in value:
-                check_text(child)
+                yield from strings(child, field)
         elif isinstance(value, str):
-            for term in forbidden:
-                if term.casefold() in value.casefold():
-                    raise llm_provider.ProviderError(
-                        f"Pass {index} included excluded trait: {term}"
-                    )
+            yield field, value.casefold()
 
-    if forbidden:
-        check_text(result)
+    for field, text in strings(result):
+        for term in bans["global_exclude"]:
+            if term.casefold() in text:
+                return term
+        for key, terms in bans["exclude"].items():
+            if field in fields and key not in fields[field]:
+                continue
+            scoped = text
+            if field not in fields:
+                # Mixed prose can contain other required traits, e.g. Ocean blue hair
+                # when blue is excluded for eyes. Keep checking the remaining prose.
+                for other, value in required.items():
+                    if other != key:
+                        scoped = scoped.replace(value.casefold(), " ")
+            for term in terms:
+                if term.casefold() in scoped:
+                    return term
+    return None
+
+
+def validate_constraints(index, result, constraints):
+    look = constraints["appearance_requirements"]
+    if term := excluded_term(result, constraints):
+        raise llm_provider.ProviderError(
+            f"Pass {index} included excluded trait: {term}"
+        )
 
     def require(text, keys):
         for key in keys:
@@ -679,8 +706,9 @@ async def step(ws, cfg, index, request):
         task += (
             " Treat constraints as hard requirements. Honor identity_requirements and reproduce every "
             "appearance_requirements value verbatim, even when shared. MUST AVOID / DO NOT INCLUDE "
-            "any item in do_not_include (exclude and global_exclude) anywhere, including appearance, "
-            "setting, occupation, personality, wardrobe, and openings. These rules override the twist. "
+            "global_exclude terms anywhere. Apply each do_not_include.exclude list to its own trait "
+            "throughout appearance, setting, occupation, personality, wardrobe, and openings. "
+            "These rules override the twist. "
         ) + {
             1: "Each pitch must include hair_color and hair_style in hair, eye_color in eyes, and remaining look details in pitch.",
             2: "Put all look details in visual_profile.core_visual, body_type in body_signature, hair_color and hair_style in hair, and eye_color in eyes.",
