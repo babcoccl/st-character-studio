@@ -54,7 +54,14 @@ class Draft(TraitRequest):
     card: dict = {}
 
 
-def concepts(existing, seeds=None):
+def mock_prop(exclusions):
+    for prop in ("map", "scroll", "poster", "sketch", "blueprint"):
+        if not concept_pools.banned(prop, exclusions):
+            return prop
+    raise ValueError("Global exclusions leave no available mock story prop.")
+
+
+def concepts(existing, seeds=None, exclusions=()):
     seeds = seeds or {}
     used = {c["name"].casefold() for c in existing}
     required = {
@@ -64,11 +71,17 @@ def concepts(existing, seeds=None):
         "eyes": seeds.get("eye_color"),
         "archetype": seeds.get("occupation_context"),
     }
-    hooks = [
+    hooks = (
         "searching for a lost city",
         "following an unsigned letter",
-        "guarding a borrowed map",
-    ]
+        f"guarding a borrowed {mock_prop(exclusions)}",
+        "investigating a vanished train",
+        "seeking a missing heir",
+        "tracking a mysterious signal",
+    )
+    hooks = [hook for hook in hooks if not concept_pools.banned(hook, exclusions)]
+    if len(hooks) < 3:
+        raise ValueError("Global exclusions leave fewer than three mock story hooks.")
     options = []
     for name, hair, eyes, role in [
         ("Mira Vale", "silver", "violet", "Cartographer"),
@@ -98,7 +111,7 @@ def concepts(existing, seeds=None):
     return dict(concepts=options)
 
 
-def starter_relationship():
+def starter_relationship(prop="map"):
     return cards.RelationshipProfile(
         temperament=dict(sensitivity=10, forgiveness=25, patience=15, openness=30),
         preferences=[
@@ -135,9 +148,9 @@ def starter_relationship():
         ],
         special_actions=[
             dict(
-                id="share_map",
-                label="Shares a hidden map",
-                prompt_beat="Unfold the hidden map for {{user}}.",
+                id=f"share_{prop}",
+                label=f"Shares a hidden {prop}",
+                prompt_beat=f"Unfold the hidden {prop} for {{{{user}}}}.",
                 requires=dict(min_tier=2, trust=12, comfort=10, playfulness=0),
             ),
             dict(
@@ -167,7 +180,7 @@ def starter_relationship():
     ).model_dump()
 
 
-def sample(step, c, seeds=None):
+def sample(step, c, seeds=None, prop="map"):
     seeds = seeds or {}
     look = concept_pools.palette(seeds)
     name = cards.safe(c["name"])
@@ -202,21 +215,21 @@ def sample(step, c, seeds=None):
         return dict(
             visual_profile=v,
             escalation_profile=pace,
-            relationship_profile=starter_relationship(),
+            relationship_profile=starter_relationship(prop),
         )
     return dict(
         description=f"{name} is a determined {c['archetype'].lower()}. {c['pitch']}"
         + (f"\n\nAPPEARANCE\n{look}" if look else ""),
         creator_notes="Adventure mystery",
-        first_mes="I roll out the map. “Do you see it?”",
+        first_mes=f"I roll out the {prop}. “Do you see it?”",
         alternate_greetings=[
-            "The {{pick::map::chart}} unfolds.",
+            f"The {{{{pick::{prop}::chart}}}} unfolds.",
             "A {{pick::bell::chime}} rings.",
         ],
         character_book=dict(
             name=name + "_Lorebook",
             entries=[
-                lore_entry(i, place)
+                lore_entry(i, place, prop)
                 for i, place in enumerate(
                     ["Station", "Compass", "Guide", "Harbor", "Archivist"]
                 )
@@ -225,16 +238,16 @@ def sample(step, c, seeds=None):
     )
 
 
-def lore_entry(index, name):
+def lore_entry(index, name, prop="map"):
     return dict(
         id=index,
         name=name,
-        keys=[name.lower(), "map"],
+        keys=[name.lower(), prop],
         enabled=True,
         sticky=0,
         priority=5,
         insertion_order=index,
-        content=f"The map bears a hidden reference to the {name.lower()}.",
+        content=f"The {prop} bears a hidden reference to the {name.lower()}.",
     )
 
 
@@ -306,10 +319,11 @@ def pass4_system_prompt(mock: bool = False) -> str:
 
 def refinement_sample(request, data):
     out = {}
+    prop = mock_prop(request.global_exclude)
     if request.generate_tier_actions:
         out["tier_actions"] = {
             f"tier_{i}": [
-                f"Point out clue {i}.{j} on the map" for j in range(1, 5)
+                f"Point out clue {i}.{j} on the {prop}" for j in range(1, 5)
             ]
             for i in range(1, 8)
         }
@@ -328,7 +342,7 @@ def refinement_sample(request, data):
         )
         out["story_arc"] = [
             dict(act=i, title=t, goal="Find the next landmark")
-            for i, t in enumerate(["Map", "Journey", "Ruin", "Home"], 1)
+            for i, t in enumerate([prop.title(), "Journey", "Ruin", "Home"], 1)
         ]
     if request.sharpen_takeover_and_pacing:
         out.update(
@@ -359,11 +373,11 @@ def refinement_sample(request, data):
             first_mes="“Look closer.” " + data.get("first_mes", ""),
             alternate_greetings=[
                 "A {{pick::note::letter}} slips from my coat.",
-                "“You kept the {{pick::map::key}}?”",
+                f"“You kept the {{{{pick::{prop}::key}}}}?”",
             ],
         )
     if request.add_deep_flavor_lorebook:
-        out["deep_lore"] = lore_entry(5, "Watermark")
+        out["deep_lore"] = lore_entry(5, "Watermark", prop)
     if not out:
         raise ValueError("Choose at least one refinement section")
     return out
@@ -600,7 +614,11 @@ async def step(ws, cfg, index, request):
     if index == 1:
         existing = [cards.traits(c) for _, c in cards.roster(cfg)]
         context["avoid"] = existing
-        example = concepts(existing if ws.mock else [], seeds)
+        example = (
+            concepts(existing, seeds, request.global_exclude)
+            if ws.mock
+            else concepts([], seeds)
+        )
         if len(example["concepts"]) != 3:
             raise ValueError("Mock concept pool exhausted")
         if seeds or request.custom_twist:
@@ -636,7 +654,8 @@ async def step(ws, cfg, index, request):
         )
         example = refinement_sample(request, data)
     else:
-        example = sample(index, request.concept, seeds)
+        prop = mock_prop(request.global_exclude) if ws.mock else "map"
+        example = sample(index, request.concept, seeds, prop)
         if index == 2:
             context["milestones"] = example["escalation_profile"]["milestones"]
             context["interaction_tags"] = cards.INTERACTION_TAGS
@@ -1130,6 +1149,7 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                 Draft(
                     card=card,
                     provider_id=request.pass_4_provider_id,
+                    global_exclude=request.global_exclude if ws.mock else [],
                     local_direction_note=direction_note,
                     use_taste_rules=request.use_taste_rules,
                 ),

@@ -237,6 +237,29 @@ def test_batch_skips_only_refinement_changes_with_excluded_terms(tmp_path, monke
         assert "frontier" not in str(card["alternate_greetings"]).casefold()
 
 
+def test_mock_exclusions_across_pitches_and_saved_batch_card(tmp_path):
+    ws = Workspace(tmp_path, mock=True)
+    rules = dict(global_exclude=["MaP", "unsigned letter"])
+    with TestClient(create_app(ws)) as client:
+        response = client.post("/api/drafter/step/1", json=rules)
+        assert response.is_success, response.text
+        pitches = response.json()["concepts"]
+        assert len(pitches) == 3
+        assert "map" not in str(pitches).casefold()
+        assert "unsigned letter" not in str(pitches).casefold()
+        response = client.post(
+            "/api/drafter/batch",
+            json=dict(count=1, run_portrait=False, run_grader=False, **rules),
+        )
+        job = wait_job(client, response.json()["job_id"])
+        item = job["result"]["items"][0]
+        assert item["status"] == "completed", job
+        data = client.get("/api/characters/" + item["name"]).json()["data"]
+        data["extensions"].pop("constraints_summary")
+        assert "map" not in json.dumps(data).casefold()
+        assert "scroll" in data["first_mes"]
+
+
 def test_reject_missing_traits_and_excluded_openings():
     constraints = dict(
         appearance_requirements={"hair_color": "Auburn"},
