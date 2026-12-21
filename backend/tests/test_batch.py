@@ -202,6 +202,41 @@ def test_structured_batch_prompts_and_saved_cards(tmp_path, monkeypatch):
             assert seeds["visual_palette"] in card["description"]
 
 
+def test_batch_skips_only_refinement_changes_with_excluded_terms(tmp_path, monkeypatch):
+    ws = Workspace(tmp_path, mock=True)
+    original = draft.refinement_sample
+
+    def refinement(request, data):
+        patch = original(request, data)
+        patch["description"] += " Wearing glasses."
+        patch["alternate_greetings"][1] = "The sci-fi frontier beckons."
+        patch["deep_lore"]["keys"].append("GLASSES")
+        patch["first_mes"] = "The harbor is quiet."
+        return patch
+
+    monkeypatch.setattr(draft, "refinement_sample", refinement)
+    with TestClient(create_app(ws)) as client:
+        response = client.post(
+            "/api/drafter/batch",
+            json=dict(
+                count=1,
+                run_portrait=False,
+                run_grader=False,
+                global_exclude=["Glasses"],
+                exclude={"genre_setting": ["Sci-fi frontier"]},
+            ),
+        )
+        job = wait_job(client, response.json()["job_id"])
+        item = job["result"]["items"][0]
+        assert item["status"] == "completed"
+        card = client.get("/api/characters/" + item["name"]).json()["data"]
+        assert card["first_mes"] == "The harbor is quiet."
+        assert "APPEARANCE" in card["description"]
+        assert "glasses" not in card["description"].casefold()
+        assert "glasses" not in json.dumps(card["character_book"]).casefold()
+        assert "frontier" not in str(card["alternate_greetings"]).casefold()
+
+
 def test_reject_missing_traits_and_excluded_openings():
     constraints = dict(
         appearance_requirements={"hair_color": "Auburn"},

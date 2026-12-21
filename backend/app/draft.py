@@ -1134,13 +1134,18 @@ async def batch_generate(ws, cfg, request: BatchRequest, job: dict) -> dict:
                     use_taste_rules=request.use_taste_rules,
                 ),
             )
-            changes = p4["proposed_changes"]
-            if collection:
-                changes = [
-                    c
-                    for c in changes
-                    if not c["path"].startswith("data.extensions.wardrobe_profile")
-                ]
+            # Batch applies proposals automatically. Keep the approved Pass 3
+            # value whenever refinement would bring an excluded trait back.
+            _, constraints = constraint_context(ws, draft_request)
+            changes = []
+            for change in p4["proposed_changes"]:
+                path = change["path"]
+                if collection and path.startswith("data.extensions.wardrobe_profile"):
+                    continue
+                if excluded_term(change["after"], constraints):
+                    job["logs"].append(f"{label_prefix} Skipped {path} due to an exclusion")
+                    continue
+                changes.append(change)
             card = apply_changes(card, changes)
             # Ensure avatar filename matches character name cleanly
             card["data"]["name"] = char_name
