@@ -514,22 +514,35 @@ COLOR_SUBJECT = re.compile(
 )
 
 
-def color_phrases(text, key):
-    # A modifier belongs to the noun it precedes, even if it is long or
-    # hyphenated ("hair framing blue almond-shaped eyes"). Keep trailing
-    # predicates such as "eyes are blue" with the final noun in each clause.
-    clauses = re.split(
-        r"[,.;!?\n]|\b(?:and|but|with|while|above|below|beneath|under|behind|over)\b",
-        text,
+def color_segments(clause):
+    head, *modifiers = re.split(
+        r"\b(?:with|above|below|beneath|under|behind|over)\b", clause
     )
-    for clause in clauses:
-        subjects = list(COLOR_SUBJECT.finditer(clause))
-        start = 0
-        for index, subject in enumerate(subjects):
-            end = subject.end() if index + 1 < len(subjects) else len(clause)
-            if subject.lastgroup == key:
-                yield clause[start:end]
-            start = end
+    # In "hair beneath a red hat is brown", red belongs to the hat and
+    # "is brown" resumes the main subject. Keep each modifier separate.
+    for modifier in modifiers:
+        predicate = re.search(
+            r"\b(?:is|are|was|were|looks?|appears?|turns?)\b", modifier
+        )
+        if predicate and not COLOR_SUBJECT.search(modifier, 0, predicate.start()):
+            head += " " + modifier[predicate.start() :]
+            modifier = modifier[: predicate.start()]
+        yield modifier
+    yield head
+
+
+def color_phrases(text, key):
+    for clause in re.split(r"[,.;!?\n]|\b(?:and|but|while)\b", text):
+        for segment in color_segments(clause):
+            # A modifier belongs to the noun it precedes, even if it is long
+            # or hyphenated ("hair framing blue almond-shaped eyes").
+            subjects = list(COLOR_SUBJECT.finditer(segment))
+            start = 0
+            for index, subject in enumerate(subjects):
+                end = subject.end() if index + 1 < len(subjects) else len(segment)
+                if subject.lastgroup == key:
+                    yield segment[start:end]
+                start = end
 
 
 def excluded_term(result, constraints):

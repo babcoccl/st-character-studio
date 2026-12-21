@@ -195,6 +195,29 @@ def test_eye_ban_with_hair_dye_twist(studio):
     assert client.post(url, json=rules).status_code == 422
 
 
+def test_color_predicates_after_prepositions(studio):
+    _, client = studio
+    rules = dict(
+        include={"hair_color": ["Honey blonde"], "eye_color": ["Deep brown"]},
+        exclude={"hair_color": ["brown"], "eye_color": ["blue"]},
+    )
+    url = "/api/drafter/step/1"
+    for twist, color in (
+        ("Her hair beneath her hat is brown.", "brown"),
+        ("Her eyes behind her glasses are blue.", "blue"),
+        ("Blonde hair with eyes that are blue.", "blue"),
+    ):
+        response = client.post(url, json={**rules, "custom_twist": twist})
+        assert response.status_code == 422
+        assert f"excluded trait: {color}" in response.json()["detail"]
+
+    rules["custom_twist"] = (
+        "Her hair beneath a brown hat is blonde. Her eyes behind blue frames are brown."
+    )
+    response = client.post(url, json=rules)
+    assert response.is_success, response.text
+
+
 def test_constraint_presets(studio):
     ws, client = studio
     url = "/api/drafter/constraint-presets"
